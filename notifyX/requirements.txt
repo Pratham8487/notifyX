@@ -1,3 +1,4 @@
+# command to execute this file: python -m pip install -r requirements.txt
 amqp==5.4.2
 asgiref==3.13.0
 billiard==4.3.2
@@ -11,8 +12,9 @@ Django==6.0.1
 djangorestframework==3.18.3
 kombu==5.7.0
 prompt_toolkit==3.0.53
+psycopg[binary]
 python-dateutil==2.9.0.post0
-python-dotenv==1.2.4
+python-decouple
 redis==8.1.0
 six==1.17.0
 sqlparse==0.6.1

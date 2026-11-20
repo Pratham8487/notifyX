@@ -1,0 +1,779 @@
+# NotifyX — Architecture
+
+| | |
+|---|---|
+| **Status** | Draft v1.0 |
+| **Last updated** | 2026-11-19 |
+| **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
+
+This document describes **how NotifyX works**: components, request flows, data model, queue topology, reliability and security design, folder structure and tech stack. The *why* behind each major choice is summarized in §15 (decision log).
+
+---
+
+## 1. Architecture principles
+
+1. **PostgreSQL is the source of truth.** Notification status lives in the database, never in Celery result backends or Redis.
+2. **The API never waits for the provider.** It validates, persists and acknowledges; workers deliver.
+3. **Isolation by capacity, not just priority.** OTPs get their own queue *and* their own worker pool.
+4. **Nothing accepted is lost.** Transactional outbox + late acknowledgement + dead-letter store.
+5. **At-least-once, honestly.** Processing is idempotent; duplicates are minimized and measured, never claimed impossible.
+6. **Secrets never travel in plaintext.** OTP codes are hashed for verification and encrypted for delivery; broker messages carry IDs only.
+7. **Thin edges, rich services.** Views, serializers and tasks orchestrate; business logic lives in `services.py`.
+
+## 2. Tech stack
+
+Versions marked *installed* come from the current `requirements.txt`; the rest are pinned when first added (see [rules.md §3](rules.md#3-tech-stack-use-and-avoid)).
+
+| Layer | Technology | Version | Purpose |
+|---|---|---|---|
+| Language | Python | 3.14 *(installed)* | — |
+| Web framework | Django | 6.0.x *(installed 6.0.1)* | ORM, admin, migrations, settings |
+| REST API | Django REST Framework | 3.18.x *(installed)* | Serializers, auth, throttling, views |
+| Database | PostgreSQL | 17 | Notifications, templates, attempts, outbox, provider events |
+| DB driver | psycopg 3 | pin on restructure | PostgreSQL adapter |
+| Broker | Redis | 7.4+ | Celery broker (db 0) |
+| Cache / OTP store | Redis | same instance | Throttling (db 1), OTP challenges (db 2) |
+| Task queue | Celery | 5.7.x *(installed)* | Asynchronous delivery, retries, beat |
+| Redis client | redis-py | 8.x *(installed)* | OTP store, rate limits, Lua scripts |
+| Email templates | Jinja2 (`SandboxedEnvironment`) | 3.1.x | Rendering client-supplied templates safely |
+| Email provider | Amazon SES v2 via boto3 | latest 1.x | Production delivery, event publishing |
+| Provider events | Amazon SNS → HTTPS webhook | — | Delivery, bounce, complaint events |
+| Dev mail server | Mailpit | latest | SMTP sink with web UI for local development |
+| Crypto | `secrets`, `hmac`, `hashlib` (stdlib); `cryptography` (Fernet, X.509) | — | OTP generation/hashing/encryption, SNS signature checks |
+| Config | python-decouple | pin *(installed)* | Environment variables |
+| API docs | drf-spectacular | — | OpenAPI 3 schema + Swagger UI |
+| Logging | structlog | — | Structured JSON logs with redaction |
+| Metrics | prometheus_client, django-prometheus, celery-exporter | — | API, worker, queue metrics |
+| Dashboards | Prometheus + Grafana | — | Scraping and visualization |
+| WSGI server | gunicorn | — | Production HTTP server |
+| Test runner | pytest + pytest-django | — | Primary test framework; Django test utilities via pytest |
+| API tests | DRF `APIClient` | (with DRF) | Calling endpoints the way client apps do |
+| Mocking | pytest-mock; botocore `Stubber` | — | External boundaries (provider, broker, Redis, AWS) |
+| Test data / coverage | factory-boy, pytest-cov | — | Factories; coverage gates (80% overall, 90% OTP) |
+| Celery tests | `celery[pytest]` (`start_worker`) | same as Celery | Real embedded worker in integration tests |
+| Load testing | Locust | — | Latency, throughput and isolation experiments |
+| Lint / format | ruff | — | Linting and formatting |
+| Containers | Docker, Docker Compose | — | Local stack and deployment |
+| CI/CD | GitHub Actions | — | Tests, coverage, lint, migration check, Docker build, deploy |
+
+The full testing approach (layers, tools, configuration, CI pipeline) is in [testing-strategy.md](testing-strategy.md).
+
+## 3. System context
+
+```mermaid
+flowchart TD
+    subgraph CLIENTS["Client applications"]
+        C1["E-commerce"]
+        C2["Auth service"]
+        C3["SaaS app"]
+        C4["Marketing app"]
+    end
+
+    API["API · Django + DRF on gunicorn<br/>API-key auth · validation · throttling"]
+    PG[("PostgreSQL<br/>notifications · templates · attempts<br/>outbox · provider events · dead letters")]
+    RC[("Redis db 1 / db 2<br/>throttle counters · OTP challenges")]
+    RB[("Redis db 0<br/>Celery broker")]
+    RELAY["Outbox relay<br/>manage.py run_outbox_relay"]
+    BEAT["Celery beat<br/>maintenance schedule"]
+    WO["worker-otp<br/>queue: otp"]
+    WB["worker-bulk<br/>queues: bulk, maintenance"]
+    PROV["Email provider<br/>Amazon SES · SMTP · fake"]
+    SNS["Amazon SNS<br/>SES event publishing"]
+    MON["Prometheus → Grafana"]
+
+    CLIENTS -->|"HTTPS · Api-Key"| API
+    API -->|"notification + outbox event<br/>in one transaction"| PG
+    API -->|"OTP hash · encrypted code<br/>rate limits"| RC
+    API -. "on_commit fast path" .-> RB
+    RELAY -->|"claim unpublished events<br/>FOR UPDATE SKIP LOCKED"| PG
+    RELAY -->|"publish task"| RB
+    BEAT --> RB
+    RB --> WO
+    RB --> WB
+    WO -->|"read encrypted code"| RC
+    WO --> PG
+    WB --> PG
+    WO --> PROV
+    WB --> PROV
+    PROV --> SNS
+    SNS -->|"POST /api/v1/webhooks/email/"| API
+    MON -. "scrape /metrics" .-> API
+    MON -. scrape .-> WO
+    MON -. scrape .-> WB
+```
+
+## 4. Runtime components
+
+| Process | Command | Responsibility | Scales by |
+|---|---|---|---|
+| **api** | `gunicorn config.wsgi:application` | Auth, validation, throttling, persistence, OTP challenge creation, webhooks, analytics | gunicorn workers / replicas |
+| **worker-otp** | `celery -A config worker -Q otp -n otp@%h --prefetch-multiplier=1` | Sends OTP emails only | `--concurrency`, replicas |
+| **worker-bulk** | `celery -A config worker -Q bulk,maintenance -n bulk@%h` | Sends all other emails; runs maintenance tasks | `--concurrency`, replicas |
+| **outbox-relay** | `python manage.py run_outbox_relay` | Publishes unpublished outbox events to the broker | Replicas (safe via `SKIP LOCKED`) |
+| **beat** | `celery -A config beat` | Schedules maintenance tasks | Exactly **one** instance |
+| **postgres** | — | Source of truth | Vertical; read replica for analytics later |
+| **redis** | — | Broker, throttling, OTP store | Vertical; separate instances later |
+| **mailpit** *(dev only)* | — | Local SMTP sink and inbox UI | — |
+| **prometheus / grafana / celery-exporter** | — | Metrics and dashboards | — |
+
+> **Windows note:** Celery's default prefork pool does not support Windows. Run workers, beat and the relay in Docker. For quick native debugging only, use `--pool=solo`.
+
+## 5. Request flows
+
+### 5.1 Standard notification (receipt, newsletter, password reset)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Client app
+    participant API as API (DRF)
+    participant DB as PostgreSQL
+    participant Broker as Redis broker
+    participant Relay as Outbox relay
+    participant W as worker-bulk
+    participant P as Email provider
+
+    App->>API: POST /api/v1/notifications/ (Api-Key, optional Idempotency-Key)
+    API->>API: authenticate · throttle · validate · test-render template
+    API->>DB: BEGIN · INSERT notification PENDING · INSERT outbox_event · COMMIT
+    opt on_commit fast path
+        API->>Broker: publish send_email(notification_id) to queue bulk
+        API->>DB: mark outbox_event published · PENDING to QUEUED
+    end
+    API-->>App: 202 Accepted (id, status)
+    opt fast path failed (broker down)
+        Relay->>DB: claim unpublished events FOR UPDATE SKIP LOCKED
+        Relay->>Broker: publish send_email(notification_id)
+        Relay->>DB: mark published · PENDING to QUEUED
+    end
+    Broker->>W: deliver task (IDs only)
+    W->>DB: lock row · QUEUED to PROCESSING · INSERT attempt · COMMIT
+    W->>W: render pinned template version (sandboxed Jinja2)
+    W->>P: send (no DB transaction open)
+    P-->>W: accepted · provider_message_id
+    W->>DB: PROCESSING to SENT · store provider_message_id · close attempt
+```
+
+### 5.2 OTP send and verify
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Auth service
+    participant API as API (DRF)
+    participant R as Redis (OTP db)
+    participant DB as PostgreSQL
+    participant Broker as Redis broker
+    participant W as worker-otp
+    participant P as Email provider
+
+    App->>API: POST /api/v1/otp/send/ (recipient, purpose)
+    API->>R: cooldown SET NX EX · hourly counter INCR
+    API->>API: code = secrets.randbelow(10**6) zero-padded · challenge_id = uuid4
+    API->>R: Lua script · invalidate previous challenge · SET challenge hash with HMAC(code) · SET Fernet(code) delivery key · TTL on all
+    API->>DB: INSERT notification kind OTP (no code in context) + outbox_event (queue otp)
+    API->>Broker: on_commit publish send_otp_email(notification_id)
+    API-->>App: 202 Accepted (challenge_id, notification_id, expires_at)
+    Broker->>W: task (IDs only)
+    W->>R: GET delivery key
+    alt key missing (expired or superseded)
+        W->>DB: to CANCELLED
+    else key present
+        W->>W: decrypt · render OTP template
+        W->>P: send
+        W->>R: DEL delivery key
+        W->>DB: to SENT
+    end
+    Note over App,API: Later — the user types the code
+    App->>API: POST /api/v1/otp/verify/ (challenge_id, code)
+    API->>R: Lua script · if exists HINCRBY attempts · return attempts and code hash
+    API->>API: hmac.compare_digest(HMAC(input), stored hash)
+    API->>R: on match DEL challenge (success only if DEL returned 1)
+    API-->>App: 200 verified true · or 400 otp_invalid / otp_expired / otp_attempts_exceeded
+```
+
+Key properties:
+
+- **Single use under concurrency:** two simultaneous correct submissions race on `DEL`; only the caller whose `DEL` returns `1` succeeds.
+- **Attempt limit under concurrency:** `HINCRBY` is atomic, so parallel guesses can't exceed the limit.
+- **No delivery after expiry:** the delivery key shares the challenge TTL; if it's gone, the worker cancels instead of sending.
+- **Redis down on OTP send → `503`.** OTP state lives in Redis, so the outbox can't save it; the client retries (which also issues a fresh code).
+
+### 5.3 Retries, failures and dead letters
+
+```mermaid
+flowchart TD
+    S["Worker receives task"] --> L{"Row is QUEUED,<br/>or PROCESSING past lease?"}
+    L -- no --> X["No-op: already handled<br/>(idempotent)"]
+    L -- yes --> PR["to PROCESSING<br/>INSERT attempt"]
+    PR --> OTP{"OTP and code<br/>expired / superseded?"}
+    OTP -- yes --> C["to CANCELLED"]
+    OTP -- no --> SEND["provider.send()"]
+    SEND -- accepted --> SENT["to SENT<br/>store provider_message_id"]
+    SEND -- TransientProviderError --> R{"Retries left?<br/>(OTP: and before expiry)"}
+    R -- yes --> Q["to QUEUED<br/>self.retry(countdown = backoff + jitter)"]
+    Q --> S
+    R -- no --> DL1["to FAILED<br/>DeadLetter: retries_exhausted"]
+    SEND -- PermanentProviderError --> F["to FAILED<br/>no retry, no dead letter"]
+    SEND -- unexpected exception --> DL2["to FAILED<br/>DeadLetter: unhandled_exception"]
+    DL1 --> RP["Operator: replay_dead_letters<br/>to PENDING + new outbox event"]
+    DL2 --> RP
+```
+
+| Error class | Examples | Action |
+|---|---|---|
+| `TransientProviderError` | Throttling, provider 5xx, connection reset, timeout | Retry with backoff; dead-letter when exhausted |
+| `PermanentProviderError` | Message rejected, invalid recipient, unverified sender | `FAILED` immediately; recorded in the attempt |
+| Infrastructure transient | `django.db.OperationalError`, `redis.ConnectionError` | Retry like a transient provider error |
+| Anything else | Bugs, unexpected data | `FAILED` + dead letter with error summary; **no blind retry** — bugs don't fix themselves |
+
+**Retry policy**
+
+| Kind | Max retries | Countdown | Cap | Extra rule |
+|---|---|---|---|---|
+| OTP | 3 | `1 s × 2^n` with full jitter | 10 s | Never retry past the OTP's expiry |
+| Standard | 5 | `30 s × 2^n` with full jitter | 600 s | — |
+
+The cap (600 s) must stay well below the Redis broker `visibility_timeout` (3600 s); otherwise the broker redelivers a message still waiting on its countdown, causing duplicates. Settings validation enforces this at startup.
+
+### 5.4 Provider webhooks (delivery tracking)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SES as Amazon SES
+    participant SNS as Amazon SNS
+    participant API as API webhook view
+    participant DB as PostgreSQL
+
+    SES->>SNS: event (Delivery / Bounce / Complaint) with mail.messageId and tag notification_id
+    SNS->>API: POST /api/v1/webhooks/email/
+    API->>API: validate SigningCertURL host · verify signature · TopicArn in allowlist
+    alt SubscriptionConfirmation
+        API->>SNS: boto3 confirm_subscription(TopicArn, Token)
+    else Notification
+        API->>DB: INSERT provider_event ON CONFLICT (provider_event_id) DO NOTHING
+        API->>DB: find notification by tag, else by provider_message_id
+        API->>DB: apply transition only if allowed (never backwards)
+    end
+    API-->>SNS: 200 OK
+```
+
+- **Correlation:** every SES send carries an `EmailTags` entry `notification_id=<uuid>`. This correlates events even if the worker crashed after SES accepted the email but before `provider_message_id` was saved.
+- **Response codes:** `200` once the event is stored (including duplicates); `403` for an invalid signature or unknown topic; `400` for malformed payloads; `500` on transient DB errors so SNS retries.
+
+## 6. Notification state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: accepted (row + outbox event)
+    PENDING --> QUEUED: published to broker
+    PENDING --> CANCELLED: OTP superseded
+    QUEUED --> PROCESSING: worker claimed
+    QUEUED --> CANCELLED: OTP expired or superseded
+    PROCESSING --> QUEUED: transient error, retry scheduled
+    PROCESSING --> SENT: provider accepted
+    PROCESSING --> FAILED: permanent error or retries exhausted
+    PROCESSING --> CANCELLED: OTP expired before send
+    SENT --> DELIVERED: Delivery event
+    SENT --> BOUNCED: permanent Bounce event
+    DELIVERED --> BOUNCED: late permanent Bounce
+    FAILED --> PENDING: operator replay
+    DELIVERED --> [*]
+    BOUNCED --> [*]
+    CANCELLED --> [*]
+```
+
+| From | To | Trigger | Actor |
+|---|---|---|---|
+| — | `PENDING` | Request accepted | API |
+| `PENDING` | `QUEUED` | Outbox event published | API fast path / relay |
+| `PENDING`, `QUEUED` | `CANCELLED` | New OTP for same recipient + purpose; client cancel (future) | API |
+| `QUEUED` | `PROCESSING` | Worker claims the row | Worker |
+| `PROCESSING` | `PROCESSING` | Lease expired (worker died); redelivered task reclaims | Worker |
+| `PROCESSING` | `QUEUED` | Transient error, retry scheduled | Worker |
+| `PROCESSING` | `SENT` | Provider accepted | Worker |
+| `PROCESSING` | `FAILED` | Permanent error / retries exhausted / unexpected error | Worker |
+| `QUEUED`, `PROCESSING` | `CANCELLED` | OTP delivery key expired or superseded | Worker |
+| `SENT`, `PROCESSING` | `DELIVERED` | SES Delivery event (`PROCESSING` only if the worker crashed after acceptance) | Webhook |
+| `SENT`, `DELIVERED`, `PROCESSING` | `BOUNCED` | SES permanent Bounce event | Webhook |
+| `FAILED` | `PENDING` | Dead-letter replay (not for OTP) | Operator |
+
+**Implementation rule:** every status change goes through one function, `apps.notifications.services.transition(notification_id, to, *, allowed_from, **fields)`, implemented as a conditional `UPDATE … WHERE id = %s AND status IN (allowed_from)`. Zero rows updated means the transition was not allowed (already handled, or out of order), and the caller treats it as a no-op. Timestamps are written with the database clock (`django.db.models.functions.Now()`), so latency maths never mixes host clocks.
+
+## 7. Data model
+
+```mermaid
+erDiagram
+    APIClient ||--o{ EmailTemplate : owns
+    APIClient ||--o{ Notification : sends
+    EmailTemplate ||--o{ Notification : "renders (pinned version)"
+    Notification ||--o{ NotificationAttempt : has
+    Notification ||--o{ OutboxEvent : "published via"
+    Notification ||--o{ ProviderEvent : receives
+    Notification ||--o| DeadLetter : "may have"
+```
+
+All tables have `created_at` / `updated_at`. Public IDs are UUIDs; `OutboxEvent` and `ProviderEvent` use `BigAutoField` for ordering.
+
+### `APIClient` — `apps/clients`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `name` | varchar(100) | Unique |
+| `key_prefix` | char(8) | First 8 chars of the key; indexed lookup |
+| `key_hash` | char(64) | SHA-256 of the full key (keys are 256-bit random, so a fast hash is appropriate) |
+| `from_email` | email, nullable | Verified sender identity; falls back to `DEFAULT_FROM_EMAIL` |
+| `is_active` | bool | Inactive → `401` |
+| `last_used_at` | timestamptz, nullable | Updated at most once per minute |
+
+### `EmailTemplate` — `apps/email_templates`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK |
+| `api_client` | FK → `APIClient`, nullable | `NULL` = system template (e.g. default OTP) |
+| `name` | slug(100) | e.g. `order_receipt` |
+| `version` | int | Starts at 1; increments on update |
+| `subject` / `html_body` / `text_body` | text | Jinja2 source; at least one body |
+| `is_active` | bool | Only the latest active version is used for new notifications |
+
+Constraint: unique `(api_client, name, version)` with `nulls_distinct=False`. Rows are never edited after creation.
+
+### `Notification` — `apps/notifications`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | UUID | PK, returned to clients |
+| `api_client` | FK → `APIClient` | Tenant scope |
+| `template` | FK → `EmailTemplate` | Pinned version |
+| `kind` | enum `STANDARD` \| `OTP` | Decides the queue |
+| `priority` | enum `HIGH` \| `NORMAL` \| `LOW` | Broker priority inside the bulk queue |
+| `recipient` | email | Indexed with `api_client` |
+| `context` | JSONB | ≤ 32 KB; **never contains OTP codes** |
+| `status` | enum (§6) | Indexed with `api_client` |
+| `otp_challenge_id` | UUID, nullable | OTP only |
+| `expires_at` | timestamptz, nullable | OTP only |
+| `idempotency_key` / `request_fingerprint` | varchar(255) / char(64), nullable | Unique `(api_client, idempotency_key)` when not null |
+| `provider_message_id` | varchar(255), nullable | Unique when not null |
+| `attempt_count` | int | — |
+| `last_error_code` | varchar(100), nullable | Sanitized; no PII |
+| `queued_at`, `processing_started_at`, `sent_at`, `delivered_at`, `failed_at` | timestamptz, nullable | Latency metrics; set with DB clock |
+
+Indexes: `(api_client, created_at DESC)`, `(api_client, status)`, `(status, processing_started_at)` for stale-lease recovery.
+
+### `NotificationAttempt`
+
+| Field | Type | Notes |
+|---|---|---|
+| `notification` | FK | — |
+| `attempt_number` | int | Unique with `notification` |
+| `provider` | varchar(20) | `ses`, `smtp`, `fake`, `console` |
+| `outcome` | enum `SUCCESS` \| `TRANSIENT_ERROR` \| `PERMANENT_ERROR` \| `UNHANDLED_ERROR` | — |
+| `provider_message_id` | varchar, nullable | — |
+| `error_code` / `error_message` | varchar / text, nullable | Sanitized |
+| `started_at` / `finished_at` / `duration_ms` | — | — |
+
+### `OutboxEvent`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | bigint | PK, publish order |
+| `event_type` | varchar | `notification.dispatch` |
+| `aggregate_id` | UUID | Notification ID |
+| `task_name` / `queue` / `priority` | varchar / varchar / int | Where to publish |
+| `payload` | JSONB | **IDs only** |
+| `available_at` | timestamptz | Backoff when publishing fails |
+| `published_at` | timestamptz, nullable | Partial index `WHERE published_at IS NULL` |
+| `publish_attempts` / `last_error` | int / text | — |
+
+### `ProviderEvent` — `apps/providers`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | bigint | PK |
+| `provider` | varchar | `ses` |
+| `provider_event_id` | varchar | SNS `MessageId`; **unique** (dedupe) |
+| `provider_message_id` | varchar | SES `mail.messageId`; indexed |
+| `notification` | FK, nullable | Null if it can't be correlated |
+| `event_type` | enum `DELIVERY` \| `BOUNCE` \| `COMPLAINT` \| `REJECT` \| `OTHER` | — |
+| `bounce_type` | varchar, nullable | `Permanent` / `Transient` |
+| `occurred_at` / `received_at` / `processed_at` | timestamptz | — |
+| `raw_payload` | JSONB, nullable | Purged after 30 days |
+
+### `DeadLetter`
+
+| Field | Type | Notes |
+|---|---|---|
+| `notification` | OneToOne | — |
+| `reason` | enum `RETRIES_EXHAUSTED` \| `UNHANDLED_EXCEPTION` | — |
+| `last_error` | text | Sanitized summary |
+| `replay_count` / `last_replayed_at` | int / timestamptz | — |
+
+## 8. Redis design
+
+**One Redis instance with three logical databases** (split into separate instances in production if needed):
+
+| DB | Use | Notes |
+|---|---|---|
+| 0 | Celery broker | Kombu-managed keys |
+| 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | DRF throttle counters |
+| 2 | OTP store | Keys below |
+| 10–12 | Test broker / cache / OTP store | Used only by `config.settings.test`; flushed between tests ([testing-strategy.md §5.2](testing-strategy.md#52-test-settings--configsettingstestpy)) |
+
+**Required server settings:** `maxmemory-policy noeviction` (evicting broker messages or OTP keys is data loss) and `appendonly yes` with `appendfsync everysec`.
+
+**OTP keyspace (db 2).** `rh` = `HMAC-SHA256(OTP_HASH_SECRET, lowercase(email))` truncated to 32 hex chars, which keeps email addresses out of key names.
+
+| Key | Type | TTL | Contents / purpose |
+|---|---|---|---|
+| `otp:ch:{challenge_id}` | hash | OTP TTL | `code_hash`, `client_id`, `purpose`, `rh`, `attempts`, `expires_at` |
+| `otp:dl:{challenge_id}` | string | OTP TTL | Fernet token of the code — worker's delivery copy; deleted after send |
+| `otp:active:{client_id}:{purpose}:{rh}` | string | OTP TTL | Current `challenge_id`; used to invalidate the previous challenge |
+| `otp:cd:{client_id}:{rh}` | string | cooldown | Resend cooldown via `SET NX EX` |
+| `otp:hr:{client_id}:{rh}:{yyyymmddhh}` | counter | 3600 s | Hourly send cap via `INCR` + `EXPIRE` |
+
+`code_hash = HMAC-SHA256(OTP_HASH_SECRET, f"{challenge_id}:{code}")`. A plain SHA-256 of a six-digit code is reversible by brute force in milliseconds; the server-side secret prevents that if Redis data leaks.
+
+## 9. Queue topology and Celery configuration
+
+| Queue | Tasks | Consumer | Start concurrency | Prefetch |
+|---|---|---|---|---|
+| `otp` | `notifications.send_otp_email` | worker-otp | 4 | 1 |
+| `bulk` | `notifications.send_email` | worker-bulk | 8 | 4 |
+| `maintenance` | `notifications.recover_stale_processing`, `notifications.prune_outbox`, `providers.prune_raw_payloads` | worker-bulk | shared | — |
+
+Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notifications/routing.py`. Clients influence only the in-queue priority of `bulk` messages. Per the Celery docs, Redis emulates priorities with one list per priority step and treats **0 as the highest priority**. Verify ordering with a test before relying on it.
+
+**Core Celery settings**
+
+| Setting | Value | Why |
+|---|---|---|
+| `task_serializer` / `accept_content` | `json` / `["json"]` | Never pickle |
+| `task_ignore_result` | `True` | Status lives in PostgreSQL |
+| `task_acks_late` | `True` | Ack after completion → crash means redelivery, not loss |
+| `task_reject_on_worker_lost` | `True` | Requeue if the child process dies |
+| `broker_transport_options.visibility_timeout` | `3600` | > max retry countdown (600 s) |
+| `task_soft_time_limit` / `task_time_limit` | `25` / `30` s | Bound provider calls; also defines the `PROCESSING` lease (60 s) |
+| `worker_send_task_events` / `task_send_sent_event` | `True` | Required by celery-exporter |
+| `beat_schedule` | static, in settings | No database scheduler |
+
+**Outbox relay loop.** Poll every `OUTBOX_POLL_INTERVAL_SECONDS` (default 1 s) when idle, or immediately again after a full batch:
+
+1. `SELECT … FROM outbox_event WHERE published_at IS NULL AND available_at <= now() ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`.
+2. For each event, `app.send_task(task_name, args=[aggregate_id], queue=queue, priority=priority)`.
+3. On success, set `published_at` and transition `PENDING → QUEUED`. On failure, increment `publish_attempts`, set `available_at` with backoff, and log.
+
+The API's `on_commit` fast path claims its own event with the same `SKIP LOCKED` query, so the fast path and the relay never publish the same event concurrently. A crash *after* publishing but *before* marking can still publish twice; worker idempotency absorbs that.
+
+## 10. API design
+
+**Conventions**
+
+- Base path `/api/v1/`; JSON only; UUID identifiers; ISO-8601 UTC timestamps.
+- Auth header: `Authorization: Api-Key <key>` (except the webhook, which is authenticated by SNS signature).
+- Pagination: cursor-based, `?cursor=…&page_size=` (default 50, max 200).
+- Throttling headers: `429` responses carry `Retry-After`.
+
+| Method | Endpoint | Purpose | Success | Phase |
+|---|---|---|---|---|
+| POST | `/api/v1/notifications/` | Send email | `202` | 1 |
+| GET | `/api/v1/notifications/` | List notifications | `200` | 1 |
+| GET | `/api/v1/notifications/{id}/` | Notification status and attempts | `200` | 1 |
+| POST | `/api/v1/templates/` | Create template | `201` | 1 |
+| GET | `/api/v1/templates/`, `/api/v1/templates/{name}/` | List / retrieve templates | `200` | 1 |
+| PUT | `/api/v1/templates/{name}/` | Create a new version | `201` | 1 |
+| POST | `/api/v1/otp/send/` | Generate and send OTP | `202` | 3 |
+| POST | `/api/v1/otp/verify/` | Verify OTP | `200` | 3 |
+| POST | `/api/v1/webhooks/email/` | Receive SES events via SNS | `200` | 5 |
+| GET | `/api/v1/analytics/` | Delivery statistics | `200` | 5 |
+| GET | `/health/live/`, `/health/ready/` | Liveness / readiness | `200` / `503` | 6 |
+| GET | `/metrics` | Prometheus (internal network only) | `200` | 5 |
+| GET | `/api/schema/`, `/api/docs/` | OpenAPI schema / Swagger UI | `200` | 1 |
+
+**Example — send notification**
+
+```http
+POST /api/v1/notifications/
+Authorization: Api-Key nx_3f9a1c2e_...
+Idempotency-Key: order-ORD-1001-receipt
+Content-Type: application/json
+
+{
+  "recipient": "user@example.com",
+  "template": "order_receipt",
+  "priority": "normal",
+  "context": { "customer_name": "John", "order_id": "ORD-1001", "amount": 2500 }
+}
+```
+
+```json
+HTTP/1.1 202 Accepted
+
+{
+  "id": "6f1c7a52-3b0e-4f6e-9d8a-1d2c3b4a5e6f",
+  "status": "PENDING",
+  "kind": "STANDARD",
+  "created_at": "2026-11-19T10:15:02.481Z"
+}
+```
+
+**Error envelope (all errors)**
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Template variable 'order_id' is undefined.",
+    "details": { "context": ["Missing variable: order_id"] },
+    "request_id": "c0a8f1e2-..."
+  }
+}
+```
+
+| HTTP | `code` values |
+|---|---|
+| 400 | `validation_error`, `template_error`, `otp_invalid`, `otp_expired`, `otp_attempts_exceeded` |
+| 401 | `authentication_failed` |
+| 403 | `forbidden`, `invalid_signature` (webhook) |
+| 404 | `not_found` |
+| 409 | `idempotency_conflict` |
+| 429 | `rate_limited` |
+| 503 | `service_unavailable` |
+| 500 | `internal_error` (no details leaked) |
+
+## 11. Security architecture
+
+| Concern | Design |
+|---|---|
+| Client auth | Random 256-bit keys formatted `nx_<prefix>_<secret>`; SHA-256 hash stored; constant-time comparison; shown once |
+| Tenant isolation | Every queryset filtered by `request.auth` (the `APIClient`) through a shared base viewset; cross-tenant access returns `404` |
+| OTP generation | `secrets.randbelow(10**6)`, zero-padded to six digits |
+| OTP at rest | HMAC-SHA256 with `OTP_HASH_SECRET` for verification; Fernet (`OTP_ENCRYPTION_KEY`) for the worker's delivery copy; TTL on both |
+| OTP in transit | Broker messages carry notification IDs only; the code is never in PostgreSQL or logs |
+| Brute force | ≤ 5 attempts per challenge, resend cooldown, hourly cap, per-client throttles |
+| Templates | Jinja2 `SandboxedEnvironment`, `autoescape=True` for HTML, `StrictUndefined` |
+| Webhooks | SNS signature (SignatureVersion 1 and 2) verified with `cryptography`; `SigningCertURL` must be HTTPS on `sns.<region>.amazonaws.com`; certificates cached; `TopicArn` allowlist |
+| Secrets | Environment variables via python-decouple; AWS credentials via IAM role / standard AWS chain, never in settings |
+| Transport | HTTPS + HSTS in production (existing production settings block) |
+| PII | Recipients masked in logs (`j***@example.com`); raw provider payloads purged after 30 days |
+
+## 12. Folder and file structure
+
+### 12.1 Target structure
+
+The repository root is `notifyX/` (this folder, which contains `.git`).
+
+```text
+notifyX/                                   # repository root
+├── documentation/
+│   ├── NotifyX_Project_Overview.md        # source overview (read-only reference)
+│   ├── prd.md                             # product requirements
+│   ├── architecture.md                    # this document
+│   ├── rules.md                           # engineering + AI rules
+│   ├── phases.md                          # delivery plan and checklists
+│   ├── testing-strategy.md                # test layers, tools, commands, CI
+│   ├── benchmarks.md                      # recorded load-test results (Phase 6)
+│   └── ses-setup.md                       # SES identities, config set, SNS (Phase 5)
+├── README.md                              # setup, usage, results (Phase 6)
+├── manage.py
+├── pytest.ini                             # pytest configuration (only place for it)
+├── pyproject.toml                         # ruff + coverage configuration
+├── .env.example                           # every setting, no real secrets
+├── .gitignore
+├── .pre-commit-config.yaml
+├── Dockerfile                             # multi-stage, non-root (Phase 6)
+├── docker-compose.yml                     # full local stack
+├── requirements/
+│   ├── base.txt                           # runtime deps, exact pins
+│   ├── development.txt                    # -r base.txt + test/lint/load tools
+│   └── production.txt                     # -r base.txt + gunicorn
+├── config/                                # Django project package
+│   ├── __init__.py                        # exposes celery_app
+│   ├── celery.py                          # Celery app, autodiscovery
+│   ├── urls.py                            # /api/v1/, /health/, /metrics, /admin/
+│   ├── wsgi.py
+│   ├── asgi.py
+│   └── settings/
+│       ├── __init__.py
+│       ├── base.py                        # shared settings, decouple config
+│       ├── development.py
+│       ├── test.py                        # test DB, Redis db 10–12, fake provider, short OTP TTL
+│       └── production.py                  # security hardening + validation
+├── apps/
+│   ├── __init__.py
+│   ├── core/                              # shared building blocks (no models of its own beyond abstracts)
+│   │   ├── models.py                      # TimeStampedModel, UUIDModel (abstract)
+│   │   ├── exceptions.py                  # NotifyXError hierarchy + DRF exception handler
+│   │   ├── logging.py                     # structlog setup + redaction processors
+│   │   ├── middleware.py                  # request-id middleware
+│   │   ├── pagination.py                  # cursor pagination defaults
+│   │   ├── viewsets.py                    # ClientScopedViewSet (tenant filtering)
+│   │   ├── redis.py                       # Redis connection factories per db
+│   │   ├── crypto.py                      # HMAC, Fernet, constant-time helpers
+│   │   ├── validators.py                  # validate_recipient() and shared input validators
+│   │   ├── metrics.py                     # Prometheus metric definitions
+│   │   └── views.py                       # health checks
+│   ├── clients/
+│   │   ├── models.py                      # APIClient
+│   │   ├── authentication.py              # ApiKeyAuthentication
+│   │   ├── services.py                    # create_client, rotate_key, deactivate
+│   │   ├── throttles.py                   # per-client scoped throttles
+│   │   ├── admin.py
+│   │   └── management/commands/create_api_client.py
+│   ├── email_templates/                   # "templates" renamed — see decision D11
+│   │   ├── models.py                      # EmailTemplate (versioned)
+│   │   ├── rendering.py                   # sandboxed Jinja2 environment, render_email(), validate_template()
+│   │   ├── services.py                    # create_template, create_version, resolve
+│   │   ├── serializers.py · views.py · urls.py · admin.py
+│   │   └── migrations/                    # incl. data migration seeding system OTP template
+│   ├── notifications/
+│   │   ├── models.py                      # Notification, NotificationAttempt, OutboxEvent, DeadLetter
+│   │   ├── enums.py                       # Status, Kind, Priority, transition table
+│   │   ├── routing.py                     # queue names, task routes, priority mapping
+│   │   ├── services.py                    # create_notification, transition, deliver, replay
+│   │   ├── outbox.py                      # enqueue_event, publish_event, relay loop
+│   │   ├── tasks.py                       # send_email, send_otp_email, maintenance tasks
+│   │   ├── retry.py                       # calculate_retry_delay(kind, retry_number)
+│   │   ├── serializers.py · views.py · urls.py · filters.py · admin.py
+│   │   └── management/commands/
+│   │       ├── run_outbox_relay.py
+│   │       └── replay_dead_letters.py
+│   ├── otp/
+│   │   ├── store.py                       # Redis keyspace + Lua scripts
+│   │   ├── services.py                    # send_otp, verify_otp, invalidate + pure helpers
+│   │   │                                  #   generate_otp, hash_otp, verify_otp_hash, is_expired
+│   │   ├── ratelimit.py                   # cooldown + hourly cap
+│   │   └── serializers.py · views.py · urls.py
+│   ├── providers/
+│   │   ├── base.py                        # EmailProvider protocol, EmailMessage, SendResult, errors
+│   │   ├── registry.py                    # get_provider() from EMAIL_PROVIDER
+│   │   ├── console.py · smtp.py · ses.py · fake.py
+│   │   ├── models.py                      # ProviderEvent
+│   │   ├── sns.py                         # SNS signature verification
+│   │   ├── ses_events.py                  # SES event parsing + status mapping
+│   │   ├── services.py                    # record_event, apply_event
+│   │   └── views.py · urls.py · admin.py
+│   └── analytics/
+│       ├── services.py                    # aggregate queries (counts, rates, percentiles)
+│       └── serializers.py · views.py · urls.py
+├── tests/                                 # see testing-strategy.md §4
+│   ├── conftest.py                        # shared fixtures, folder-based markers, Celery plugin
+│   ├── factories.py                       # factory-boy factories
+│   ├── helpers.py                         # wait_for_status(), secrecy scan helpers
+│   ├── unit/                              # functions, services, models, rules
+│   ├── api/                               # endpoints via DRF APIClient
+│   ├── integration/                       # real PostgreSQL + Redis + embedded Celery worker
+│   ├── security/                          # OTP secrecy, auth, tenant isolation, webhooks, sandbox
+│   ├── reliability/                       # retries, failures, duplicates, outages
+│   └── e2e/                               # full workflow against the compose stack
+├── load_tests/
+│   ├── locustfile.py                      # Phase 6 load scenarios 0, A–D
+│   └── README.md
+├── docker/
+│   ├── entrypoint.sh
+│   ├── redis/redis.conf                   # noeviction, AOF
+│   ├── prometheus/prometheus.yml
+│   └── grafana/provisioning/{datasources,dashboards}/
+└── .github/workflows/ci.yml               # tests, coverage gates, lint, migrations, Docker build
+```
+
+Each app's `apps.py` uses `name = "apps.<app>"` and a short `label` (e.g. `label = "notifications"`).
+
+### 12.2 Current state → target
+
+The current scaffold (as of 2026-11-19):
+
+```text
+notifyX/                       # repo root
+├── .gitignore
+├── documentation/             # overview + these planning docs
+└── notifyX/                   # Django project dir
+    ├── manage.py, requirements.txt, .env, .env.example, venv/
+    ├── notifyX/               # settings.py, urls.py, wsgi.py, asgi.py
+    └── notifications/         # stub app (index view, app_name "myapp")
+```
+
+Migration (first task of Phase 1):
+
+1. Move `manage.py`, `.env.example` and the app code up to the repo root; recreate the virtualenv as `.venv/` at the root (it's gitignored). Move `.env` by hand; never commit it.
+2. Rename the inner `notifyX/notifyX/` package to `config/` and update `ROOT_URLCONF`, `WSGI_APPLICATION` and `DJANGO_SETTINGS_MODULE`.
+3. Split `settings.py` into `config/settings/{base,development,test,production}.py`. Keep the existing production validation and security block in `production.py`. Select the module with `DJANGO_SETTINGS_MODULE`, which replaces `DJANGO_ENV`.
+4. Move `notifications/` to `apps/notifications/`; drop the stub view; replace `api/notifications/` with `/api/v1/notifications/`.
+5. Replace `requirements.txt` with `requirements/{base,development,production}.txt`; pin `psycopg` and `python-decouple`; remove `channels` (no WebSockets in scope).
+6. Add `pytest.ini`, the `tests/` layer folders and `load_tests/` ([testing-strategy.md §4–5](testing-strategy.md#4-folder-structure)).
+
+## 13. Configuration
+
+All settings are read in `config/settings/*` via python-decouple, never elsewhere. `.env.example` lists every variable.
+
+| Variable | Default (dev) | Purpose |
+|---|---|---|
+| `DJANGO_SETTINGS_MODULE` | `config.settings.development` | Settings module |
+| `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` | — | Django core (existing) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | — | Database (existing) |
+| `DB_CONN_MAX_AGE`, `DB_CONN_HEALTH_CHECKS` | `600`, `True` | Connection reuse (existing) |
+| `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Broker |
+| `REDIS_CACHE_URL` | `redis://localhost:6379/1` | Throttling cache |
+| `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
+| `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `ses` \| `fake` |
+| `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025` | Mailpit in dev |
+| `AWS_REGION`, `SES_CONFIGURATION_SET` | `ap-south-1`, — | SES (credentials via the AWS chain) |
+| `SNS_ALLOWED_TOPIC_ARNS` | — | Webhook topic allowlist (CSV) |
+| `OTP_HASH_SECRET` | — | HMAC key (required) |
+| `OTP_ENCRYPTION_KEY` | — | Fernet key (required) |
+| `OTP_TTL_SECONDS`, `OTP_MAX_ATTEMPTS` | `300`, `5` | OTP policy |
+| `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR` | `60`, `5` | OTP rate limits |
+| `EMAIL_MAX_RETRIES`, `OTP_MAX_RETRIES`, `RETRY_BACKOFF_MAX_SECONDS` | `5`, `3`, `600` | Retry policy |
+| `OUTBOX_POLL_INTERVAL_SECONDS`, `OUTBOX_BATCH_SIZE` | `1`, `100` | Relay |
+| `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection |
+| `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | `json` in production |
+| `PROMETHEUS_MULTIPROC_DIR` | `/tmp/prometheus` | Multi-process metrics |
+| `TEST_REDIS_URL` | `redis://localhost:6379` | Tests only: Redis for test databases 10–12 |
+| `E2E_BASE_URL` | unset | Tests only: base URL of the running stack; e2e tests skip when unset |
+
+## 14. Observability
+
+**Logs:** structlog renders JSON in production and colored console output in development. Every line carries `timestamp`, `level`, `event`, `request_id`, plus `client_id`, `notification_id`, `task_id`, `attempt` and `queue` where they apply. Celery signal handlers bind task context. A redaction processor masks known-sensitive keys as a safety net (see [rules.md §8](rules.md#8-logging-rules)).
+
+**Metrics** (prefix `notifyx_`):
+
+| Metric | Type | Labels |
+|---|---|---|
+| `notifyx_notifications_created_total` | counter | `kind`, `priority` |
+| `notifyx_email_send_total` | counter | `kind`, `provider`, `outcome` |
+| `notifyx_email_send_duration_seconds` | histogram | `provider` |
+| `notifyx_queue_wait_seconds` | histogram | `queue` — the key OTP isolation metric |
+| `notifyx_end_to_end_seconds` | histogram | `kind` (created → sent) |
+| `notifyx_retries_total` / `notifyx_dead_letters_total` | counter | `kind`, `reason` |
+| `notifyx_outbox_unpublished` / `notifyx_outbox_lag_seconds` | gauge | — |
+| `notifyx_provider_events_total` | counter | `event_type` |
+| `notifyx_otp_verifications_total` | counter | `result` |
+| HTTP request metrics | — | from django-prometheus |
+| `celery_queue_length` etc. | — | from celery-exporter |
+
+gunicorn and Celery prefork both run multiple processes, so `prometheus_client` runs in **multiprocess mode** (`PROMETHEUS_MULTIPROC_DIR`). Workers expose metrics on a dedicated port.
+
+**Grafana dashboard panels:** OTP vs bulk queue wait (p50/p95/p99) · queue lengths · send rate by outcome · retries and dead letters · outbox lag · delivery/bounce/complaint rates · API latency and error rate.
+
+## 15. Decision log
+
+| # | Decision | Rationale | Alternative rejected |
+|---|---|---|---|
+| D1 | DRF is the only web framework | Overview requirement; one stack to master | FastAPI side-service |
+| D2 | Separate OTP and bulk worker pools | Guarantees OTP capacity; Redis priorities are approximate | Single pool with message priorities |
+| D3 | Transactional outbox + `on_commit` fast path + `SKIP LOCKED` relay | No lost notifications, and low latency in the normal case | Publish-only `on_commit` (loses events on broker failure) |
+| D4 | At-least-once + idempotent workers; no exactly-once claims | Providers can't guarantee exactly-once | — |
+| D5 | PostgreSQL holds status; no Celery result backend | One source of truth; queryable | `django-celery-results` |
+| D6 | OTP hash (HMAC) + encrypted delivery copy in Redis; IDs-only broker payloads | Code never in plaintext anywhere; TTL enforces "no delivery after expiry" | Code in task args or in PostgreSQL |
+| D7 | Jinja2 sandbox; templates stored in DB, versioned and immutable | Client-supplied templates must be safe; notifications reproducible | Django template engine; mutable templates |
+| D8 | Application-level dead-letter store in PostgreSQL | Redis has no native DLQ; DB makes it queryable and replayable | Dedicated Redis DLQ queue |
+| D9 | Provider abstraction with transient/permanent error classes | Retry logic independent of provider; easy fakes | Provider-specific logic in tasks |
+| D10 | SHA-256-hashed, prefix-indexed API keys | Keys are high-entropy, so a slow hash adds nothing | Plaintext keys; DRF `TokenAuthentication` (user-bound) |
+| D11 | App label `email_templates` instead of the overview's `templates` | Avoids confusion with Django's `templates/` directories and template loaders | `apps/templates/` |
+| D12 | SES `notification_id` message tag for webhook correlation | Correlates events even if the worker crashed before saving the message ID | Message ID only |
+| D13 | Retry and DLQ ownership in Celery; botocore retries disabled (`max_attempts=1`) | One visible retry layer; attempt counts stay accurate | Stacked botocore + Celery retries |
+| D14 | Celery over Django 6's built-in `django.tasks` | `django.tasks` ships no production worker backend; Celery provides routing, retries and beat | `django.tasks` |
+| D15 | pytest + pytest-django as the test foundation; real PostgreSQL, Redis and an embedded Celery worker for integration tests; Locust for load | One runner; tests exercise transactions, routing and serialization as they run in production | Django's test runner; SQLite; Celery eager mode; fakeredis |
