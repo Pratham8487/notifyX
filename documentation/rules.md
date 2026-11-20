@@ -23,7 +23,7 @@
 9. **No unmeasured claims.** Performance numbers come only from recorded runs in `documentation/benchmarks.md`.
 10. **When unsure, ask.** State assumptions explicitly; never guess at security, data model or API-contract decisions.
 11. **No git commands.** AI assistants run git only when the user specifically asks, with permission, for that one request (§2.5).
-12. **Keep `memory.md` current.** After every request, record your changes in [memory.md](memory.md), and also any manual changes found by scanning the repository (§2.6).
+12. **Keep `memory.md` current.** After every request, record your changes in [memory.md](memory.md), and also any manual changes found by scanning the repository (§2.6). This update is pre-approved: never ask the user for permission first.
 
 ## 2. AI assistant boundaries
 
@@ -57,6 +57,7 @@ Before reporting done:
 - Run tests, linters, `makemigrations` for models you changed, and local `docker compose` commands.
 - Fix lint and type errors in files you touched.
 - Update phase checkboxes per 2.1.
+- **Update `documentation/memory.md` (§2.6).** Never ask the user for permission before updating it, in any permission mode, including manual (approval) mode.
 
 ### 2.3 Ask first
 
@@ -101,7 +102,7 @@ Before reporting done:
 
 [memory.md](memory.md) is the project's running record: current status, repository snapshot, decisions, open questions, next steps and a dated work log. It must always match the repository.
 
-**After every request, AI assistants MUST update `memory.md`:**
+**After every request, AI assistants MUST update `memory.md`.** The update is pre-approved by the user. Never ask for permission before writing `memory.md`, in any permission mode, including manual (approval) mode. (Claude Code may still show its own tool-approval prompt unless a permission allow rule for this file is added to its settings; the user deferred that on 2026-11-20.)
 
 1. **Record your own changes.** Add a work-log entry (newest first) covering:
    - the date and what was asked;

@@ -21,7 +21,8 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101"]  # pytest checks with plain `assert`
+# Tests check with plain `assert` (S101) and use dummy, test-only secrets (S105/S106).
+"tests/**/*.py" = ["S101", "S105", "S106"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["apps", "config", "tests"]

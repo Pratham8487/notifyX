@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-11-20 |
-| **Last repository scan** | 2026-11-20 12:29 IST |
+| **Last repository scan** | 2026-11-20 12:33 IST |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Task 1.1 (restructure) ✅ done; next is task 1.2 (test foundation) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1 (restructure) and 1.2 (test foundation) ✅ done; next is task 1.3 (core building blocks) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
 | Code | Restructured to `config/` + `apps/` at the repository root (see §2); no models or endpoints yet |
-| Tests | None yet; the test foundation is Phase 1 task 1.2 |
+| Tests | 22 passing smoke tests in `tests/unit/`. Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit task 1.1 (the user's own git; confirmed ready 12:29). Approve the task 1.2 packages (§4 item 8) |
+| Waiting on the user | Commit tasks 1.1 and 1.2 (the user's own git). Decide Redis for API tests before task 1.4 (§4 item 10). Go-ahead for task 1.3 |
 
 ## 2. Repository snapshot
 
@@ -36,7 +36,8 @@ notifyX/                              # repository root (contains .git)
 ├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
 ├── docker-compose.yml                # postgres:17, redis:7.4, axllent/mailpit:v1.33.1
 ├── manage.py                         # default config.settings.development
-├── pyproject.toml                    # ruff (line 100, S rules, docs excluded) + coverage
+├── pytest.ini                        # config.settings.test, strict markers, layer markers
+├── pyproject.toml                    # ruff (line 100, S rules, docs excluded; tests ignore S101/S105/S106) + coverage
 ├── documentation/
 │   ├── NotifyX_Project_Overview.md   # source overview (read-only)
 │   ├── prd.md
@@ -47,7 +48,7 @@ notifyX/                              # repository root (contains .git)
 │   └── memory.md                     # this file
 ├── requirements/
 │   ├── base.txt                      # runtime, exact pins, no channels
-│   ├── development.txt               # -r base + ruff, pre-commit (+ their pinned deps)
+│   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
 │   ├── __init__.py
@@ -57,13 +58,21 @@ notifyX/                              # repository root (contains .git)
 │       ├── __init__.py
 │       ├── base.py                   # shared; reads env via decouple
 │       ├── development.py            # DEBUG default True
-│       ├── test.py                   # minimal (DEBUG False, MD5 hasher); task 1.2 completes it
+│       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider, dummy AWS env, OTP TTL 5 s
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
 │   └── notifications/                # name apps.notifications, label notifications
 │       ├── __init__.py · apps.py · admin.py · models.py · urls.py
 │       └── migrations/__init__.py
+├── tests/
+│   ├── __init__.py
+│   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client
+│   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
+│   ├── factories.py                  # stub; factories come with their models
+│   ├── unit/                         # test_helpers.py, test_test_environment.py
+│   └── api/ · integration/ · security/ · reliability/ · e2e/   # __init__.py only
+├── load_tests/README.md              # Locust arrives in Phase 6
 └── .env                              # created by the user from .env.example (gitignored; never read)
 ```
 
@@ -78,9 +87,9 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 | 3. Split settings into `base` / `development` / `test` / `production` | ✅ `DJANGO_ENV` replaced by `DJANGO_SETTINGS_MODULE` |
 | 4. Move the app to `apps/notifications/`; `/api/v1/notifications/` route | ✅ Stub view and `app_name = "myapp"` removed; namespace `notifications`, no routes yet |
 | 5. Split requirements; pin versions; remove `channels` | ✅ |
-| 6. `pytest.ini`, `tests/` layer folders, `load_tests/` | ⬜ Phase 1 task 1.2 |
+| 6. `pytest.ini`, `tests/` layer folders, `load_tests/` | ✅ Task 1.2 |
 
-**Stack:** Python 3.14.5 · Django 6.0.1 · DRF 3.18.3 · Celery 5.7.0 · redis-py 8.1.0 · psycopg[binary] 3.3.9 · python-decouple 3.8 (all exact pins) · dev: ruff 0.17.6, pre-commit 4.7.0. `TIME_ZONE = "Asia/Kolkata"`, `USE_TZ = True`; PostgreSQL configured from environment variables.
+**Stack:** Python 3.14.5 · Django 6.0.1 · DRF 3.18.3 · Celery 5.7.0 · redis-py 8.1.0 · psycopg[binary] 3.3.9 · python-decouple 3.8 (all exact pins) · dev: ruff 0.17.6, pre-commit 4.7.0, pytest 9.2.0, pytest-django 4.14.0, pytest-cov 7.1.0, pytest-mock 3.17.0, factory-boy 3.3.3 (Faker 40.54.0, coverage 7.17.3). `TIME_ZONE = "Asia/Kolkata"`, `USE_TZ = True`; PostgreSQL configured from environment variables.
 
 **Local environment (checked 2026-11-20):**
 - A native PostgreSQL 18 Windows service (`postgresql-x64-18`) listens on port 5432. Compose `postgres` also publishes on 5432 (`POSTGRES_PORT`), so only one of them can run at a time.
@@ -119,6 +128,12 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-20 | `production.py` reads `ALLOWED_HOSTS` with no default, so the "must be configured" check can actually fail. Development and test keep the `localhost,127.0.0.1` default | config/settings/production.py |
 | 2026-11-20 | Default settings: `manage.py` uses development; `wsgi.py`/`asgi.py` use production | manage.py, config/wsgi.py |
 | 2026-11-20 | Ruff excludes `documentation/`, because ruff 0.17 also formats Python blocks inside Markdown | pyproject.toml |
+| 2026-11-20 | Test packages approved (the user said "start 1.2" after the list was presented): pytest 9.2.0, pytest-django 4.14.0, pytest-cov 7.1.0, pytest-mock 3.17.0, factory-boy 3.3.3, with their dependencies pinned | requirements/development.txt |
+| 2026-11-20 | Fixtures that need later models are added with their tasks: `client_app`/`other_client_app`/`auth_client` (1.4), `notification_payload` (1.6), `fake_provider` (1.7). The OTP hash secret and Fernet key come in Phase 3 (`cryptography`); the Celery pytest plugin in Phase 2 | phases.md 1.2, tests/conftest.py |
+| 2026-11-20 | The Redis flush guard is one autouse fixture in `tests/conftest.py`, applied by layer (api/integration/security/reliability), instead of one conftest per folder. The safety logic lives in `tests/helpers.py` and is unit-tested | tests/ |
+| 2026-11-20 | Smoke check uses 22 real smoke tests instead of an empty suite, because pytest exits 5 when no tests are collected | phases.md 1.2 |
+| 2026-11-20 | Ruff ignores S105/S106 in `tests/`, where dummy secrets are expected | pyproject.toml |
+| 2026-11-20 | **Rule:** updating `memory.md` is pre-approved; never ask permission, in any mode, including manual mode. The user declined ("not now") adding a Claude Code settings allow rule for it | rules.md rule 12, §2.2, §2.6 |
 
 ## 4. Open questions and pending confirmations
 
@@ -136,7 +151,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 
 8. Dependencies for Phase 1 (ask-first, rules §2.3). Versions from the dry run:
    - **Runtime:** Jinja2 3.1.6, drf-spectacular 0.30.0, django-filter 26.2. *Still pending.*
-   - **Dev:** pytest 9.2.0, pytest-django 4.14.0, pytest-cov 7.1.0, pytest-mock 3.17.0, factory-boy 3.3.3 *still pending*; ruff 0.17.6 and pre-commit 4.7.0 approved and installed 2026-11-20.
+   - **Dev:** all approved and installed 2026-11-20 (ruff and pre-commit for 1.1; pytest, pytest-django, pytest-cov, pytest-mock and factory-boy for 1.2).
    - **Pins and removals:** approved and done 2026-11-20.
 9. ~~Local PostgreSQL port.~~ Decided 2026-11-20: compose publishes on 5432 (see §3).
 
@@ -153,6 +168,9 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 17. ~~`.env` still contains `DJANGO_ENV`.~~ Obsolete: the user deleted the old `.env` and will create a new one from `.env.example`.
 18. `documentation/testing-strategy.md` was reformatted by `ruff format .` before `documentation/` was excluded. Only long lines in Python code samples were wrapped (e.g. §5.1 `conftest.py`, §5.2 Redis guard); the meaning is unchanged. The user can review it with their own `git diff`.
 10. Redis during Phase 1: the test settings put the cache on Redis db 11 and include a flush guard, although nothing in Phase 1 uses the cache. Either start Docker Desktop, which Mailpit needs for acceptance criterion 2 anyway, or use `LocMemCache` until Phase 3.
+    **Update 2026-11-20 (task 1.2):** implemented as documented. Probed with a temporary `tests/api/` test (deleted afterwards): with Redis down, every api/integration/security/reliability test errors with `redis.exceptions.TimeoutError: Timeout connecting to server`, from the guard. **Decide before task 1.4's first API test:**
+    - (a) start Docker Desktop and run `docker compose up -d redis` (proposed; Mailpit needs Docker anyway);
+    - (b) LocMemCache, and disable the guard until Redis is needed.
 11. `Notification` fields for later phases: add `otp_challenge_id`/`expires_at` (Phase 3), `idempotency_key`/`request_fingerprint` (Phase 4) and `delivered_at` (Phase 5) in their own phases, or all now. Proposed: in their own phases. `provider_message_id`, `attempt_count` and `last_error_code` come now (FR-2.4).
 12. Synchronous send in Phase 1: walk `PENDING → QUEUED → PROCESSING → SENT` inside the request (proposed: the state machine stays unchanged and `deliver()` stays identical to the Phase 2 task body), or add a `PENDING → PROCESSING` shortcut.
 13. `Notification.api_client` and `Notification.template` use `on_delete=PROTECT` (proposed; clients are deactivated, not deleted, and template versions are immutable).
@@ -165,14 +183,52 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits task 1.1 with their own git: `git add -A` again, because `memory.md` changed after their first `git add`, then `git commit`.
-2. Get the user's go-ahead on §4 items 3, 8 (remaining packages) and 10–15. Items 4–5 can wait for their phases.
-3. Phase 1 task 1.2: test foundation (`pytest.ini`, complete `config/settings/test.py`, `tests/` layout, fixtures) before any feature code.
-4. Then tasks 1.3 (core), 1.4 (clients) and 1.5 (templates) as prerequisites, then 1.6 (notification model, state machine, API), 1.7 (providers, sync `deliver()`) and 1.8 (OpenAPI).
+1. The user commits tasks 1.1 and 1.2 with their own git: `git add -A`, then `git commit`.
+2. Task 1.3: core building blocks (`apps/core`: abstract models, `NotifyXError` + exception handler, request-ID middleware, pagination + `ClientScopedViewSet`, `validate_recipient()`), test-first.
+3. Before task 1.4: decide §4 item 10 (Redis for API tests). Get the go-ahead on §4 items 3, 8 (runtime packages: Jinja2, drf-spectacular, django-filter) and 11–15.
+4. Then tasks 1.4 (clients, with `client_app`/`auth_client` fixtures), 1.5 (templates), 1.6 (notifications, `notification_payload`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-20 — Phase 1 task 1.2: test foundation; new rule on `memory.md`
+
+**Asked**
+- "start 1.2", taken as approval of the listed test packages.
+- Mid-task: "Add one more rule in rules.md: do not take permission to update the memory.md file, while you are in manual mode do not take permission."
+
+**Installed:** pytest 9.2.0, pytest-django 4.14.0, pytest-cov 7.1.0, pytest-mock 3.17.0 and factory-boy 3.3.3. Pulled in: colorama 0.4.6 (Windows only), coverage 7.17.3, Faker 40.54.0, iniconfig 2.3.1, pluggy 1.7.0 and Pygments 2.21.0. `pip install -r requirements/development.txt` exits 0.
+
+**Created**
+- [pytest.ini](../pytest.ini)
+- `tests/__init__.py` and `__init__.py` in each layer folder
+- [tests/conftest.py](../tests/conftest.py), [tests/helpers.py](../tests/helpers.py), [tests/factories.py](../tests/factories.py) (stub)
+- [tests/unit/test_helpers.py](../tests/unit/test_helpers.py), [tests/unit/test_test_environment.py](../tests/unit/test_test_environment.py)
+- [load_tests/README.md](../load_tests/README.md)
+
+**Modified**
+- [config/settings/test.py](../config/settings/test.py): Redis db 10–12 (`TEST_REDIS_URL`), `CELERY_TASK_ALWAYS_EAGER = False`, `EMAIL_PROVIDER = "fake"`, dummy AWS env vars, OTP TTL 5/1 s, and caplog notes.
+- [requirements/development.txt](../requirements/development.txt).
+- [pyproject.toml](../pyproject.toml): tests also ignore S105/S106.
+- [phases.md](phases.md): 1.2 items ticked; the fixtures that need later models are split into an unticked item for 1.4–1.7; the Phase 1 status updated.
+- [rules.md](rules.md): rule 12, §2.2 and §2.6 now say the `memory.md` update is pre-approved and permission is never asked, in any mode. A note records that the user deferred the Claude Code allow rule.
+- The assistant's own memory note (`update-memory-md`) also records this preference.
+
+**TDD**
+- Tests were written first. The first run failed for the expected reason: `ModuleNotFoundError: No module named 'tests.helpers'`.
+- After implementing: **22 passed**. That includes the PostgreSQL test-database test: pytest-django created `test_<POSTGRES_DB>` on the native PG 18 using the real `.env`.
+
+**Checks**
+- `ruff check .`: first found S105 in a test (`AWS_SECRET_ACCESS_KEY == "testing"`), fixed with the tests ignore. Then "All checks passed!" and "29 files already formatted".
+- Markers: `pytest -m unit` gives 22 passed; `-m api` gives 22 deselected.
+- `pytest --cov=apps`: 57% of 7 statements; `apps/notifications/urls.py` is not imported by any test yet. This is the baseline.
+- `manage.py check` with development and with test settings: "no issues". `makemigrations --check`: "No changes detected". `pre_commit validate-config`: valid.
+- Redis guard probe: a temporary `tests/api/test_tmp_guard_probe.py` errored with `TimeoutError: Timeout connecting to server`, because Redis is not running. The file was deleted. See §4 item 10.
+
+**Not done:** the Claude Code settings allow rule for `memory.md`. The `update-config` skill call was rejected by the user ("No not now").
+
+**Scan:** no manual changes (12:33 IST). **Commands run:** pip install/freeze, pytest (several runs), ruff, `manage.py check`/`makemigrations --check`, `pre_commit validate-config`, `mkdir`, and creating/deleting the temporary probe file. No git commands.
 
 ### 2026-11-20 — Task 1.1 confirmed by the user; ready to commit
 

@@ -1,8 +1,12 @@
-"""Test settings, selected by pytest.ini (Phase 1 task 1.2).
+"""Test settings, selected by pytest.ini (testing-strategy.md §5.2).
 
-Task 1.2 adds the rest: Redis databases 10-12, the fake email provider, dummy AWS
-credentials and a short OTP expiry (testing-strategy.md §5.2).
+Tests use a disposable PostgreSQL database, Redis logical databases 10-12, the fake email
+provider and dummy AWS credentials, so they can never reach real services.
 """
+
+import os
+
+from decouple import config
 
 from .base import *  # noqa: F403
 
@@ -10,3 +14,63 @@ DEBUG = False
 
 # A fast hasher keeps tests that create users quick. Never use it outside tests.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+
+# ============================================================
+# DATABASE
+# ============================================================
+
+# Same server as base.py. pytest-django creates test_<POSTGRES_DB> for the run and drops it
+# afterwards (`--reuse-db` keeps it between local runs). Never SQLite (rules.md §3.2).
+
+
+# ============================================================
+# REDIS: test databases 10-12 only, never development 0-2
+# ============================================================
+
+# Redefined here (not only their source variables) because base.py will build them at
+# import time. tests/conftest.py flushes these before api/integration/security/reliability
+# tests and refuses any database below 10.
+TEST_REDIS_URL = config("TEST_REDIS_URL", default="redis://localhost:6379")
+CELERY_BROKER_URL = f"{TEST_REDIS_URL}/10"
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": f"{TEST_REDIS_URL}/11",
+    }
+}
+REDIS_OTP_URL = f"{TEST_REDIS_URL}/12"
+
+# Never eager: tasks are tested with mocks or a real embedded worker (testing-strategy.md §1).
+CELERY_TASK_ALWAYS_EAGER = False
+
+
+# ============================================================
+# EMAIL AND AWS: no real delivery, no real credentials
+# ============================================================
+
+EMAIL_PROVIDER = "fake"
+FAKE_PROVIDER_LATENCY_MS = 0
+
+# Overwrite (not setdefault) so a real AWS profile on the machine can never be used.
+os.environ["AWS_ACCESS_KEY_ID"] = "testing"
+os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"  # noqa: S105 - dummy, test-only value
+os.environ["AWS_SESSION_TOKEN"] = "testing"  # noqa: S105 - dummy, test-only value
+os.environ["AWS_DEFAULT_REGION"] = "ap-south-1"
+
+
+# ============================================================
+# OTP: short expiry
+# ============================================================
+
+# OTP_HASH_SECRET and OTP_ENCRYPTION_KEY (Fernet, needs `cryptography`) arrive in Phase 3.
+OTP_TTL_MIN_SECONDS = 1
+OTP_TTL_SECONDS = 5
+
+
+# ============================================================
+# LOGGING
+# ============================================================
+
+# No LOGGING override: application loggers propagate to the root logger, where pytest's
+# caplog captures them. Phase 5 routes structlog through the standard library the same way.
