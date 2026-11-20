@@ -162,7 +162,9 @@ def pytest_collection_modifyitems(config, items):
         if layer in LAYERS:
             item.add_marker(getattr(pytest.mark, layer))
         if layer == "e2e" and not os.environ.get("E2E_BASE_URL"):
-            item.add_marker(pytest.mark.skip(reason="E2E_BASE_URL not set; compose stack not running"))
+            item.add_marker(
+                pytest.mark.skip(reason="E2E_BASE_URL not set; compose stack not running")
+            )
 ```
 
 ### 5.2 Test settings — `config/settings/test.py`
@@ -213,7 +215,11 @@ OTP_TTL_SECONDS = 5
 ```python
 @pytest.fixture(autouse=True)
 def clean_test_redis():
-    for url in (settings.CELERY_BROKER_URL, settings.CACHES["default"]["LOCATION"], settings.REDIS_OTP_URL):
+    for url in (
+        settings.CELERY_BROKER_URL,
+        settings.CACHES["default"]["LOCATION"],
+        settings.REDIS_OTP_URL,
+    ):
         client = redis.Redis.from_url(url)
         db = client.connection_pool.connection_kwargs["db"]
         assert db >= 10, f"Refusing to flush non-test Redis db {db}"
@@ -498,7 +504,7 @@ def notifyx_worker(transactional_db):
     """Embedded worker consuming NotifyX's real queues on the test broker."""
     with start_worker(
         celery_app,
-        pool="solo",                                # runs in-process; works on Windows too
+        pool="solo",  # runs in-process; works on Windows too
         queues=["otp", "bulk", "maintenance"],
         perform_ping_check=False,
     ) as worker:

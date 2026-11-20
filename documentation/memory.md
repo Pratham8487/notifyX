@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-11-20 |
-| **Last repository scan** | 2026-11-20 10:43 IST |
+| **Last repository scan** | 2026-11-20 12:29 IST |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -16,20 +16,27 @@
 
 | Item | State |
 |---|---|
-| Stage | Planning complete; implementation not started |
-| Active phase | None yet. Next: Phase 1, Core notification service |
-| Phase progress | All six phases ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | Django scaffold only, not yet restructured (see §2) |
+| Stage | Implementation started |
+| Active phase | Phase 1, Core notification service. Task 1.1 (restructure) ✅ done; next is task 1.2 (test foundation) |
+| Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
+| Code | Restructured to `config/` + `apps/` at the repository root (see §2); no models or endpoints yet |
 | Tests | None yet; the test foundation is Phase 1 task 1.2 |
 | CI | Not set up (Phase 6) |
+| Waiting on the user | Commit task 1.1 (the user's own git; confirmed ready 12:29). Approve the task 1.2 packages (§4 item 8) |
 
 ## 2. Repository snapshot
 
-As of the scan on 2026-11-20 10:43 IST (excluding `.git/`, `venv/`, `__pycache__/`).
+As of the scan on 2026-11-20 11:51 IST, after task 1.1 (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`).
 
 ```text
 notifyX/                              # repository root (contains .git)
-├── .gitignore
+├── .env.example                      # DJANGO_ENV removed; DJANGO_SETTINGS_MODULE explained
+├── .gitignore                        # + .ruff_cache/, .pytest_cache/, .coverage, htmlcov/
+├── .pre-commit-config.yaml           # pre-commit-hooks v6.0.0 + ruff-pre-commit v0.17.6
+├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
+├── docker-compose.yml                # postgres:17, redis:7.4, axllent/mailpit:v1.33.1
+├── manage.py                         # default config.settings.development
+├── pyproject.toml                    # ruff (line 100, S rules, docs excluded) + coverage
 ├── documentation/
 │   ├── NotifyX_Project_Overview.md   # source overview (read-only)
 │   ├── prd.md
@@ -38,28 +45,60 @@ notifyX/                              # repository root (contains .git)
 │   ├── phases.md
 │   ├── testing-strategy.md
 │   └── memory.md                     # this file
-└── notifyX/                          # Django project dir (to be flattened in Phase 1)
-    ├── manage.py
-    ├── requirements.txt              # pip freeze; includes channels; psycopg and python-decouple unpinned
-    ├── .env                          # secrets: never read or committed
-    ├── .env.example
-    ├── venv/                         # Python 3.14.5 virtualenv (gitignored)
-    ├── notifyX/                      # settings.py, urls.py, wsgi.py, asgi.py
-    └── notifications/                # stub app: index view, app_name "myapp", empty models
+├── requirements/
+│   ├── base.txt                      # runtime, exact pins, no channels
+│   ├── development.txt               # -r base + ruff, pre-commit (+ their pinned deps)
+│   └── production.txt                # -r base (gunicorn in Phase 6)
+├── config/
+│   ├── __init__.py
+│   ├── urls.py                       # admin/, api/v1/notifications/ → apps.notifications.urls
+│   ├── wsgi.py · asgi.py             # default config.settings.production
+│   └── settings/
+│       ├── __init__.py
+│       ├── base.py                   # shared; reads env via decouple
+│       ├── development.py            # DEBUG default True
+│       ├── test.py                   # minimal (DEBUG False, MD5 hasher); task 1.2 completes it
+│       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
+├── apps/
+│   ├── __init__.py
+│   └── notifications/                # name apps.notifications, label notifications
+│       ├── __init__.py · apps.py · admin.py · models.py · urls.py
+│       └── migrations/__init__.py
+└── .env                              # created by the user from .env.example (gitignored; never read)
 ```
+
+The old `notifyX/` project folder no longer exists (the user deleted it, with the old `.env`, on 2026-11-20).
 
 **Progress toward the target layout** ([architecture.md §12.2](architecture.md#122-current-state--target)):
 
 | Step | State |
 |---|---|
-| 1. Move the project to the repo root; `.venv/` at root | ⬜ |
-| 2. Rename `notifyX/notifyX/` → `config/` | ⬜ |
-| 3. Split settings into `base` / `development` / `test` / `production` | ⬜ Single `settings.py` selected by `DJANGO_ENV` |
-| 4. Move the app to `apps/notifications/`; `/api/v1/notifications/` route | 🟨 Route already `api/v1/notifications/` (manual change); app not moved; stub view and `app_name = "myapp"` still present |
-| 5. Split requirements; pin versions; remove `channels` | ⬜ |
-| 6. `pytest.ini`, `tests/` layer folders, `load_tests/` | ⬜ |
+| 1. Move the project to the repo root; `.venv/` at root | ✅ (`.env` still to be moved by the user) |
+| 2. Rename `notifyX/notifyX/` → `config/` | ✅ |
+| 3. Split settings into `base` / `development` / `test` / `production` | ✅ `DJANGO_ENV` replaced by `DJANGO_SETTINGS_MODULE` |
+| 4. Move the app to `apps/notifications/`; `/api/v1/notifications/` route | ✅ Stub view and `app_name = "myapp"` removed; namespace `notifications`, no routes yet |
+| 5. Split requirements; pin versions; remove `channels` | ✅ |
+| 6. `pytest.ini`, `tests/` layer folders, `load_tests/` | ⬜ Phase 1 task 1.2 |
 
-**Scaffold stack:** Python 3.14.5 · Django 6.0.1 · DRF 3.18.3 · Celery 5.7.0 · redis-py 8.1.0 · psycopg (binary, unpinned) · python-decouple (unpinned). `TIME_ZONE = "Asia/Kolkata"`, `USE_TZ = True`; PostgreSQL configured from environment variables.
+**Stack:** Python 3.14.5 · Django 6.0.1 · DRF 3.18.3 · Celery 5.7.0 · redis-py 8.1.0 · psycopg[binary] 3.3.9 · python-decouple 3.8 (all exact pins) · dev: ruff 0.17.6, pre-commit 4.7.0. `TIME_ZONE = "Asia/Kolkata"`, `USE_TZ = True`; PostgreSQL configured from environment variables.
+
+**Local environment (checked 2026-11-20):**
+- A native PostgreSQL 18 Windows service (`postgresql-x64-18`) listens on port 5432. Compose `postgres` also publishes on 5432 (`POSTGRES_PORT`), so only one of them can run at a time.
+- Docker 29.8.0 and Compose v5.5.1 are installed; the daemon was not running on the earlier check. The compose file was validated with `docker compose config --quiet` only. No containers were started.
+- **Smart App Control is on (enforce mode).** It blocks:
+  - the `psycopg-binary` DLL ("An Application Control policy has blocked this file"), so `import psycopg` fails in `.venv`;
+  - every `.exe` launcher that pip generates for console scripts, such as `pre-commit.exe`, `django-admin.exe` and pre-commit-hooks' `check-toml.exe` (exit 126).
+
+  It allows the signed `python.exe` (so use `python -m <tool>`) and `ruff.exe`. psycopg falls back to its pure-Python implementation when PG 18's `libpq.dll` is on `PATH`, whether prepended or appended; tested.
+- **psycopg fix in use: `.venv\Lib\site-packages\notifyx_libpq.pth`.** It is local to this machine, because `.venv` is gitignored. At every interpreter start in `.venv`, it:
+  - appends `C:\Program Files\PostgreSQL\18\bin` to the process `PATH` if it is missing;
+  - sets `PSYCOPG_IMPL=python`, so the blocked DLL is never attempted.
+
+  It works in any terminal (cmd or PowerShell, activated or not) without a VS Code restart. **If `.venv` is recreated, recreate this file.** PG 18 `bin` is also in the user `Path`. That only helps processes started after the change, which is not true of VS Code instances started earlier.
+- **System Python** (`C:\Program Files\Python314`) also has global packages: Django 6.0.1, DRF 3.17.1, celery 5.6.3 and python-decouple 3.8, but no psycopg. Always activate `.venv`:
+  - PowerShell: `.venv\Scripts\Activate.ps1`;
+  - Command Prompt: `.venv\Scripts\activate.bat`.
+- Redis is not running, and Mailpit is not available.
 
 ## 3. Key decisions
 
@@ -72,30 +111,304 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-19 | AI assistants never run git commands, unless the user asks for that specific request and approves it | rules.md §2.5 |
 | 2026-11-19 | Testing: pytest + pytest-django; DRF `APIClient`; pytest-mock; pytest-cov; factory-boy; `celery[pytest]`; Locust; Ruff; GitHub Actions. Layers: unit, API, integration, security, reliability, e2e, performance, regression. Coverage ≥ 80% overall, ≥ 90% OTP. TDD. | testing-strategy.md, rules.md §10 |
 | 2026-11-20 | `memory.md` is updated after every request, including manual changes found by scanning the repository | rules.md §2.6 |
+| 2026-11-20 | Restructure approved and done as task 1.1 (`config/` + `apps/`, 4 settings modules, `DJANGO_SETTINGS_MODULE`) | phases.md 1.1, this file §2 |
+| 2026-11-20 | Compose PostgreSQL publishes on host port 5432 (user's choice), via `${POSTGRES_PORT:-5432}`. The native PG 18 service must be stopped while it runs | docker-compose.yml |
+| 2026-11-20 | Approved: remove `channels`; pin `psycopg[binary]==3.3.9` and `python-decouple==3.8`; add `ruff==0.17.6` and `pre-commit==4.7.0` to development | requirements/ |
+| 2026-11-20 | `.venv/` at the root; the old `notifyX/venv/`, the stub app files and the old project folder were deleted (user approved). The user moves `.env` by hand | — |
+| 2026-11-20 | The user runs `pre-commit install` themselves (it writes git hooks) and pastes the log | .pre-commit-config.yaml |
+| 2026-11-20 | `production.py` reads `ALLOWED_HOSTS` with no default, so the "must be configured" check can actually fail. Development and test keep the `localhost,127.0.0.1` default | config/settings/production.py |
+| 2026-11-20 | Default settings: `manage.py` uses development; `wsgi.py`/`asgi.py` use production | manage.py, config/wsgi.py |
+| 2026-11-20 | Ruff excludes `documentation/`, because ruff 0.17 also formats Python blocks inside Markdown | pyproject.toml |
 
 ## 4. Open questions and pending confirmations
 
 **Proposed in the planning docs, not yet explicitly confirmed by the user:**
 
-1. Restructure the scaffold to the target layout (architecture.md §12.2) as Phase 1 task 1.1.
-2. `requirements.txt` changes: remove `channels`, pin `psycopg` and `python-decouple`, split into `base` / `development` / `production`.
+1. ~~Restructure the scaffold to the target layout (architecture.md §12.2) as Phase 1 task 1.1.~~ Approved and done 2026-11-20.
+2. ~~`requirements.txt` changes: remove `channels`, pin `psycopg` and `python-decouple`, split into `base` / `development` / `production`.~~ Approved and done 2026-11-20.
 3. App label `email_templates` instead of the overview's `templates` (D11).
 4. OTP protection design: HMAC hash for verification plus a Fernet-encrypted delivery copy in Redis; broker messages carry IDs only (D6).
 5. Additions beyond the overview: `DeadLetter` model (D8), `Idempotency-Key` header (FR-2.3), SES `notification_id` tag (D12).
 6. Whether to add testing notes to `NotifyX_Project_Overview.md`. It was left untouched because rules.md treats it as read-only.
 7. Whether to add a `CLAUDE.md` that points AI assistants to `rules.md`, `memory.md` and `phases.md`.
 
+**Raised 2026-11-20 in the Phase 1 notification plan, awaiting the user:**
+
+8. Dependencies for Phase 1 (ask-first, rules §2.3). Versions from the dry run:
+   - **Runtime:** Jinja2 3.1.6, drf-spectacular 0.30.0, django-filter 26.2. *Still pending.*
+   - **Dev:** pytest 9.2.0, pytest-django 4.14.0, pytest-cov 7.1.0, pytest-mock 3.17.0, factory-boy 3.3.3 *still pending*; ruff 0.17.6 and pre-commit 4.7.0 approved and installed 2026-11-20.
+   - **Pins and removals:** approved and done 2026-11-20.
+9. ~~Local PostgreSQL port.~~ Decided 2026-11-20: compose publishes on 5432 (see §3).
+
+**Raised 2026-11-20 during task 1.1, awaiting the user:**
+
+16. **psycopg on this Windows machine.** Smart App Control blocks the `psycopg-binary` DLL. Options:
+    - (a) Add `C:\Program Files\PostgreSQL\18\bin` to the user `PATH`. psycopg then uses its pure-Python implementation with PG 18's signed `libpq.dll`. Proposed for development; it depends on PG 18 staying installed.
+    - (b) Run Django inside Docker (Linux, where the binary wheel works).
+    - (c) Turn Smart App Control off. Not recommended: it is a system-wide security feature.
+    Production (Linux containers) is unaffected, and `requirements` keep `psycopg[binary]`.
+    **Update 2026-11-20 12:00:** the user asked for exact commands, and was given option (a) as the recommended fix.
+    **Update 12:14:** option (a) applied; PG 18 `bin` is saved in the user `Path`. It takes effect only in newly started processes.
+    **Update 12:27:** replaced in practice by the `.venv` `.pth` fix (§2), which needs no `PATH` or restart. The user asked about Docker. It would avoid the problem, but Django in Docker is Phase 6 scope; proposed to keep it native for now.
+17. ~~`.env` still contains `DJANGO_ENV`.~~ Obsolete: the user deleted the old `.env` and will create a new one from `.env.example`.
+18. `documentation/testing-strategy.md` was reformatted by `ruff format .` before `documentation/` was excluded. Only long lines in Python code samples were wrapped (e.g. §5.1 `conftest.py`, §5.2 Redis guard); the meaning is unchanged. The user can review it with their own `git diff`.
+10. Redis during Phase 1: the test settings put the cache on Redis db 11 and include a flush guard, although nothing in Phase 1 uses the cache. Either start Docker Desktop, which Mailpit needs for acceptance criterion 2 anyway, or use `LocMemCache` until Phase 3.
+11. `Notification` fields for later phases: add `otp_challenge_id`/`expires_at` (Phase 3), `idempotency_key`/`request_fingerprint` (Phase 4) and `delivered_at` (Phase 5) in their own phases, or all now. Proposed: in their own phases. `provider_message_id`, `attempt_count` and `last_error_code` come now (FR-2.4).
+12. Synchronous send in Phase 1: walk `PENDING → QUEUED → PROCESSING → SENT` inside the request (proposed: the state machine stays unchanged and `deliver()` stays identical to the Phase 2 task body), or add a `PENDING → PROCESSING` shortcut.
+13. `Notification.api_client` and `Notification.template` use `on_delete=PROTECT` (proposed; clients are deactivated, not deleted, and template versions are immutable).
+14. `created_at` comes from the database clock (`db_default=Now()`), matching the lifecycle timestamps (proposed).
+15. API contract details the docs leave open (proposed): GET responses don't echo `context`; list filter parameters are `status`, `kind`, `recipient`, `created_after` and `created_before`.
+
+The user asked (2026-11-20) for an explanation of the notification model and an implementation plan, and will approve before implementation starts.
+
 **Product open questions:** see [prd.md §13](prd.md#13-open-questions) (third queue, retention, cloud target, suppression list, List-Unsubscribe).
 
 ## 5. Next steps
 
-1. Get the user's go-ahead on §4 items 1–5.
-2. Phase 1 task 1.1: restructure the scaffold (finish step 4; do steps 1–3, 5 and 6).
-3. Phase 1 task 1.2: test foundation (`pytest.ini`, `config/settings/test.py`, `tests/` layout, fixtures) before any feature code.
+1. The user commits task 1.1 with their own git: `git add -A` again, because `memory.md` changed after their first `git add`, then `git commit`.
+2. Get the user's go-ahead on §4 items 3, 8 (remaining packages) and 10–15. Items 4–5 can wait for their phases.
+3. Phase 1 task 1.2: test foundation (`pytest.ini`, complete `config/settings/test.py`, `tests/` layout, fixtures) before any feature code.
+4. Then tasks 1.3 (core), 1.4 (clients) and 1.5 (templates) as prerequisites, then 1.6 (notification model, state machine, API), 1.7 (providers, sync `deliver()`) and 1.8 (OpenAPI).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-20 — Task 1.1 confirmed by the user; ready to commit
+
+**Asked:** The user pasted `pip list` from `.venv`, then ran `deactivate`, `activate.bat` and `python manage.py check` in a fresh Command Prompt, which printed **"System check identified no issues (0 silenced)"**. The user asked whether they can now commit manually.
+
+**Findings**
+- `pip list` matches `requirements/development.txt` exactly (plus pip 26.3).
+- The `.venv` `.pth` fix works in the user's own terminal. **Task 1.1 is verified end to end.**
+- Pre-commit readiness checks passed:
+  - `ruff check .`: "All checks passed!";
+  - `ruff format --check .`: "16 files already formatted";
+  - `pre_commit validate-config`: valid;
+  - `.gitignore` covers `.env`, `.venv/`, `.ruff_cache/` and `.vscode/`.
+- Answer: yes, commit. Run `git add -A` again first: `memory.md` changed after the user's earlier `git add -A`.
+
+**Changed:** only this file. **Scan:** no manual changes (12:29 IST). **Commands run:** the scan `find`, `grep` on `.gitignore`, ruff, and `pre_commit validate-config`. No git commands.
+
+### 2026-11-20 — Robust psycopg fix (`.pth` in `.venv`); correction of the previous two entries
+
+**Asked:** In a fresh Command Prompt, `activate.bat` → `where python` showed `.venv` first. But `where libpq.dll` found nothing, and `manage.py check` failed with the psycopg error. The user asked: would it work in Docker?
+
+**Correction:**
+- The entry "VS Code terminal PATH fix without a restart" was wrong: `.vscode/settings.json` was placed in `D:\notifyX\notifyX\.vscode\`, but the VS Code workspace root is `D:\notifyX`, so VS Code never read it.
+- The entry "Task 1.1 verified in the user's terminal" wrongly credited that file. The earlier passing check most likely came from a cmd started inside a PowerShell session that already had `$env:Path` updated and the venv activated. The file was deleted (it was created by the assistant in this conversation and had no effect).
+
+**Docker answer:**
+- Yes: in a Linux container, Smart App Control doesn't apply, and `psycopg-binary` works.
+- But Django in Docker needs Docker Desktop running, a Dockerfile and an `api` service (Phase 6 scope, ask-first). Every command would run through `docker compose run`. The container can't use `localhost` for the native PG 18, so it would need the compose postgres (port 5432 clash) or `host.docker.internal`. Debugging is also harder.
+- Proposed: stay native now. Workers go to Docker from Phase 2 (rules §12), and the full Docker setup in Phase 6.
+
+**Created:** `.venv\Lib\site-packages\notifyx_libpq.pth` (see §2, local environment). **Deleted:** `.vscode/settings.json` and the empty `.vscode/`.
+
+**Tests (this shell has no PG 18 on `PATH`)**
+- `import psycopg`: `impl = python`, libpq 180004.
+- `manage.py check` with the real `.env`: "no issues".
+- `cmd.exe` with `PATH=C:\Windows\system32;C:\Windows` running `.venv\Scripts\python.exe manage.py check`: "no issues".
+- The same with `activate.bat` and then `python manage.py check`: "no issues".
+- System Python is unaffected (`PSYCOPG_IMPL` not set).
+
+**Scan:** no manual changes (12:26 IST). **Commands run:** the scan `find`, `sysconfig` lookup, the tests above, and `rm`/`rmdir` of `.vscode`. No git commands.
+
+### 2026-11-20 — Task 1.1 verified in the user's terminal
+
+**Asked:** In a new **Command Prompt** (cmd) terminal, the user ran `.venv\Scripts\Activate.ps1`, `$env:Path -split ';' | Select-String PostgreSQL` and `python manage.py check`. The second command errored with "The filename, directory name, or volume label syntax is incorrect". `manage.py check` printed **"System check identified no issues (0 silenced)"**.
+
+**Findings**
+- The error came from running PowerShell syntax (`$env:Path`, `Select-String`, `Activate.ps1`) in cmd. It is not a project problem.
+- System Python has Django but **no psycopg**, so the passing check must have used `.venv`'s Python with PG 18's `libpq.dll` on `PATH`. The `.vscode/settings.json` fix works in a new terminal without restarting VS Code.
+- **Task 1.1 is fully verified with the real `.env` in the user's own terminal.**
+- The cmd equivalents were given: `.venv\Scripts\activate.bat`, `where python`, `where libpq.dll`.
+
+**Changed:** only this file. **Scan:** no manual changes.
+
+**Commands run:** system-Python package check (`pip list`, filtered) and a psycopg import test; the scan `find`. No git commands.
+
+### 2026-11-20 — VS Code terminal PATH fix without a restart
+
+**Asked:** A new terminal still failed with the psycopg error ("Bhai aa jovo ne issue aave che"). Then: should the virtualenv be deleted and recreated?
+
+**Findings**
+- The `Code.exe` processes still date from 10:18:11 (checked 12:21), so VS Code was again not fully restarted. No PowerShell profile files exist that could reset `PATH`.
+- Recreating `.venv` would **not** help:
+  - Smart App Control would block the newly downloaded `psycopg-binary` DLL the same way;
+  - the missing piece is `libpq.dll` on the terminal's `PATH`, which a virtualenv doesn't control.
+
+  So `.venv` was kept.
+
+**Created**
+- `.vscode/settings.json`: local only, because `.vscode/` is gitignored. It sets `terminal.integrated.env.windows.PATH` to `${env:PATH};C:\Program Files\PostgreSQL\18\bin`, so every new terminal in this workspace gets PG 18's `libpq.dll` without a VS Code restart. After a real restart, the entry may appear twice in `PATH`, which is harmless.
+
+**Scan:** no manual changes. **Commands run:** `Get-Process` start times, a PowerShell profile existence check, `ls`/`grep` on `.vscode` and `.gitignore`. No git commands.
+
+### 2026-11-20 — `manage.py check` passes for the user; new terminals still lack the PATH
+
+**Asked:** In a new terminal, `python manage.py check` still failed with the psycopg error. After `$env:Path += ";C:\Program Files\PostgreSQL\18\bin"` it printed "System check identified no issues (0 silenced)". The user asked why the error remains.
+
+**Findings**
+- **Task 1.1's check now passes in the user's own terminal**, with the real `.env`.
+- The user `Path` correctly contains `C:\Program Files\PostgreSQL\18\bin` (REG_SZ).
+- All 24 `Code.exe` processes started at 10:18:11–10:18:42, before the PATH change (about 12:10). VS Code was never fully restarted, so every new integrated terminal inherits its old environment. A "Reload Window" or a new terminal does not refresh it.
+- This assistant's shell (a child of VS Code) also lacks PG 18 on `PATH`, which confirms it.
+- Fix given:
+  - quit VS Code fully (File → Exit, with no `Code.exe` left in Task Manager);
+  - reopen it from the Start menu or taskbar, not from an old terminal;
+  - restarting VS Code also ends this Claude Code session; it can be resumed.
+
+**Changed:** only this file. **Scan:** no manual changes.
+
+**Commands run:** `reg query` (Path type and the PostgreSQL entry only), `Get-Process Code` start times, and a `PATH` check of this shell. No git commands.
+
+### 2026-11-20 — pre-commit passes on the new code; psycopg still failing in the user's open terminal
+
+**Asked:** The user pasted the output of these commands and asked for a fix for the psycopg error:
+- `git status`, `git add -A` and `python -m pre_commit run --all-files`;
+- the user-`PATH` commands, then `python manage.py check` in the same terminal.
+
+**Findings**
+- With the restructure staged, **all nine hooks passed, none skipped**: trailing whitespace, end of files, yaml, toml, merge conflicts, large files, private key, ruff check and ruff format. pre-commit for task 1.1 is now verified on the real files.
+- `git status` (run before `git add`) listed the expected changes:
+  - modified `.gitignore`, `memory.md`, `phases.md` and `testing-strategy.md`;
+  - the old `notifyX/...` files deleted;
+  - new untracked files at the root.
+
+  `.env` and `.venv` did not appear, so the gitignore works.
+- The git "LF will be replaced by CRLF" warnings come from the user's `core.autocrlf` setting. The files were written with LF. The repository stores LF and the working copy gets CRLF, which is harmless.
+- `manage.py check` still failed with "Error loading psycopg module" and "libpq library not found". The cause is that `[Environment]::SetEnvironmentVariable(..., "User")` only updates the registry: it is saved (confirmed with `reg query`), but processes that are already running, including that terminal, keep their old `PATH`.
+- Fix given: restart VS Code completely, or in the open terminal run `$env:Path += ";C:\Program Files\PostgreSQL\18\bin"`.
+
+**Changed:** only this file.
+
+**Scan:** no manual changes (12:14 IST). Staging with `git add -A` was the user's own git action; no files changed.
+
+**Commands run:** `reg query HKCU\Environment` (presence check only) and the scan `find`. No git commands.
+
+### 2026-11-20 — Review of the user's pre-commit log
+
+**Asked:** The user pasted logs from:
+- `python -m pre_commit install` and `run --all-files`;
+- `python -m pip install -r requirements/development.txt`;
+- `python -m pip install --upgrade pip`.
+
+**Findings**
+- `pre-commit install` succeeded (`.git\hooks\pre-commit`), and both hook environments installed. The `python -m` entries work under Smart App Control.
+- The `run --all-files` result is **not yet a real check of the new code**. `check yaml`, `check toml` and `ruff check` were "(no files to check) Skipped". pre-commit only sees files that git tracks, and the restructured files are not staged yet. The checks that passed covered the tracked files that still exist: `.gitignore` and `documentation/*.md`. `ruff-format` ran because ruff-pre-commit v0.17.6 includes `markdown` in its `types_or`, but `documentation` is excluded in `pyproject.toml`.
+- The requirements install reported everything "already satisfied". pip in `.venv` was upgraded by the user from 26.1.1 to 26.3. pip is not a project dependency, so no requirements change is needed. The "Cache entry deserialization failed" warnings are harmless.
+- `.env` now exists at the root (1,697 bytes; contents not read). `python manage.py check` with it passes ("System check identified no issues"), but only when PG 18 `bin` is on `PATH`. The user's saved user `Path` does **not** contain PG 18 `bin` yet, so the check fails in their own terminal until the PATH fix is applied.
+
+**Changed:** only this file.
+
+**Scan:** no manual changes in tracked paths. `.env` was created by the user; the scan excludes it, and it was checked by name and size only.
+
+**Commands run:**
+- `curl` of ruff-pre-commit's `.pre-commit-hooks.yaml`;
+- `reg query HKCU\Environment` (Path; only whether PG 18 `bin` is present);
+- `ls -l .env` (size only);
+- `manage.py check` with PG 18 `bin` on this shell's `PATH`;
+- the scan `find`.
+
+No git commands.
+
+### 2026-11-20 — Fix errors after task 1.1 (`SECRET_KEY` missing, `pre-commit.exe` blocked)
+
+**Asked:** The user reported three errors and asked for exact commands:
+- `python manage.py check` raised `UndefinedValueError: SECRET_KEY not found`;
+- `pre-commit install` failed with "An Application Control policy has blocked this file";
+- `python pip install -r requirements.txt` failed (wrong command, and that file no longer exists).
+
+The user said they had deleted the old `.env` instead of moving it, and recreated it.
+
+**Findings**
+- No `.env` exists anywhere under `D:\notifyX` (checked by file name only; no contents read). The recreated file was never saved there, so decouple finds no `SECRET_KEY`.
+- Smart App Control blocks pip-generated `.exe` launchers. `pre-commit.exe` and `django-admin.exe` exit 126; `ruff.exe` and `python -m pre_commit` work.
+- A simulated hook environment (virtualenv plus the pre-commit-hooks 6.0.0 wheel) showed that `check-toml.exe` is blocked (126), while `python -m pre_commit_hooks.check_toml`, `check_yaml` and `detect_private_key` pass. The wheel confirmed that all seven hook modules have a `__main__` guard.
+- psycopg also works with PG 18 `bin` **appended** to `PATH` (pure-Python implementation).
+- The third command should be `python -m pip install -r requirements/development.txt`. It wasn't needed: the packages are already installed.
+
+**Changed**
+- [.pre-commit-config.yaml](../.pre-commit-config.yaml): every pre-commit-hooks hook now overrides `entry` with `python -m pre_commit_hooks.<module>`. The header documents `python -m pre_commit install` / `run`, with the reason. The ruff hooks are unchanged. `python -m pre_commit validate-config` exits 0.
+
+**Manual change (detected by scan):** the user deleted `notifyX/.env` and the `notifyX/` folder (snapshot comparison). No other manual changes; the only file newer than `memory.md` was this request's `.pre-commit-config.yaml`.
+
+**Commands run:**
+- `find`, `ls` and `file` on names and encodings only (`.env.example` is ASCII; no `.env` exists);
+- `--version` runs of the launchers;
+- `pip download pre-commit-hooks==6.0.0` into the scratchpad, inspected as a zip;
+- a scratchpad virtualenv to test the hook modules (deleted afterwards);
+- `pre_commit validate-config`.
+
+No git commands, no `pre-commit install` (the user runs it), and no `.env` contents read.
+
+### 2026-11-20 — Phase 1 task 1.1: restructure the scaffold
+
+**Asked:** Restructure the scaffold (task 1.1):
+- move the project to the repository root and rename `notifyX/notifyX/` to `config/`;
+- split settings into base, development, test and production, keeping the production checks;
+- move the app to `apps/notifications/` and remove the placeholder view and `app_name = "myapp"`;
+- split and pin the requirements;
+- add `pyproject.toml`, `docker-compose.yml` (postgres, redis, mailpit) and the pre-commit config.
+
+Check: `manage.py check` passes under each settings module.
+
+Before that, in this conversation, there were two question-only requests: why the restructure is needed, and why there are four settings files, what `DJANGO_SETTINGS_MODULE` does and the file-by-file 1.1 plan. The user asked for no file edits during those, so `memory.md` was not touched then. The user then answered the five open decisions recorded in §3.
+
+**Moved**
+- `notifyX/manage.py` → [manage.py](../manage.py)
+- `notifyX/.env.example` → [.env.example](../.env.example)
+- `notifyX/notifyX/{__init__,urls,wsgi,asgi}.py` → [config/](../config/)
+- `notifyX/notifyX/settings.py` → [config/settings/base.py](../config/settings/base.py), then split
+- `notifyX/notifications/{__init__,admin,apps,models,urls}.py`, `migrations/__init__.py` → [apps/notifications/](../apps/notifications/)
+- `notifyX/requirements.txt` → [requirements/base.txt](../requirements/base.txt)
+
+**Created**
+- [config/settings/development.py](../config/settings/development.py), [test.py](../config/settings/test.py), [production.py](../config/settings/production.py), `config/settings/__init__.py`, `apps/__init__.py`
+- [requirements/development.txt](../requirements/development.txt), [requirements/production.txt](../requirements/production.txt)
+- [pyproject.toml](../pyproject.toml), [.pre-commit-config.yaml](../.pre-commit-config.yaml), [docker-compose.yml](../docker-compose.yml)
+- `.venv/` (Python 3.14.5) with `requirements/development.txt` installed
+
+**Modified**
+- `base.py`:
+  - `BASE_DIR` is now the repository root; `ROOT_URLCONF` is `config.urls` and `WSGI_APPLICATION` is `config.wsgi.application`;
+  - the app is `apps.notifications`;
+  - `DJANGO_ENV` and its validation are removed; the production checks and security block moved to `production.py`.
+- `production.py`: `ALLOWED_HOSTS` is read with no default (decision in §3).
+- `manage.py`: default settings `config.settings.development`. `config/wsgi.py` and `config/asgi.py`: default `config.settings.production`.
+- `config/urls.py`: now includes `apps.notifications.urls`.
+- `apps/notifications/apps.py`: `name = "apps.notifications"`, `label = "notifications"`.
+- `apps/notifications/urls.py`: `app_name = "notifications"`, empty `urlpatterns`.
+- `models.py` and `admin.py`: the unused-import stubs are replaced by docstrings, so ruff passes.
+- `requirements/base.txt`: `channels` removed; `psycopg[binary]==3.3.9` and `python-decouple==3.8` pinned. `development.txt` also pins pre-commit's own dependencies.
+- `.env.example`: `DJANGO_ENV` removed, with notes on `DJANGO_SETTINGS_MODULE`, `ALLOWED_HOSTS` and `POSTGRES_PORT`.
+- `.gitignore`: tool caches and coverage output added.
+- [phases.md](phases.md): task 1.1 ticked; Phase 1 set to 🟨 In progress.
+- [testing-strategy.md](testing-strategy.md): reformatted by mistake by `ruff format .`. Long lines in Python code samples were wrapped; the meaning is unchanged. Ruff now excludes `documentation/`. See §4 item 18.
+
+**Deleted (user approved):**
+- `notifyX/venv/`;
+- `notifyX/notifications/views.py` (placeholder view) and `tests.py` (empty `TestCase` stub);
+- the old `notifyX/notifyX/` and `notifyX/notifications/` folders.
+
+Only `notifyX/.env` remains, for the user to move.
+
+**Checks run.** `.env` is still in `notifyX/`, so these used dummy, non-secret env values. `PATH` included PG 18's `bin`, because of the psycopg DLL block (§4 item 16).
+- `python manage.py check`: default (development), `--settings=config.settings.development`, `config.settings.test`, and `config.settings.production` with `DEBUG=False` and hosts set. All four report "System check identified no issues (0 silenced)".
+- Production with `DEBUG=True`: fails with `ImproperlyConfigured: DEBUG must be False in production.` (expected).
+- Production with no `ALLOWED_HOSTS`: fails with `ImproperlyConfigured: ALLOWED_HOSTS must be configured in production.` (expected).
+- `config.wsgi` loads `config.settings.production` by default. The app config is `apps.notifications` with label `notifications`. URL namespaces are `admin` and `notifications`.
+- `makemigrations --check --dry-run`: "No changes detected". Its DB consistency check warned, because the dummy credentials can't log in to PostgreSQL.
+- `ruff check .`: "All checks passed!". `ruff format --check .`: "16 files already formatted".
+- `docker compose config --quiet`: exit 0. No containers were started.
+- Without PG 18 on `PATH`, every Django check failed with "Error loading psycopg2 or psycopg module". The cause is a Smart App Control DLL block (state 1 = enforce).
+
+**Not run:** `pre-commit install` / `run` (the user will run them); pytest (no suite until task 1.2); `docker compose up`.
+
+**Scan:** no manual changes at the start (11:35 IST). The only unexpected hit later, `testing-strategy.md`, was caused by this request's `ruff format .`; it is not a manual change.
+
+**Commands run:** `find`, `stat`, `ls`, `mv`, `mkdir`, `touch`, `rm -rf` (approved paths only), `python -m venv`, `pip install`/`freeze`, `ruff`, `manage.py check`/`makemigrations --check`, `docker compose config --quiet`, `reg query` (Smart App Control state), `curl` (release tags for pre-commit-hooks, ruff-pre-commit and mailpit). No git commands.
 
 ### 2026-11-20 — Project memory file and update rule
 

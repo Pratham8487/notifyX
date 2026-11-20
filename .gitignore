@@ -7,6 +7,12 @@ env/
 __pycache__/
 *.py[cod]
 
+# Tool caches and reports
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
 # Django
 db.sqlite3
 db.sqlite3-journal

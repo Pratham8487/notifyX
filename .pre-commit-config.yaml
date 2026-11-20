@@ -1,0 +1,37 @@
+# Checks that run before every commit.
+# One-time setup (after installing requirements/development.txt):  python -m pre_commit install
+# Check every file by hand:                                          python -m pre_commit run --all-files
+# Never skip these hooks with --no-verify (rules.md §2.4).
+#
+# Why `python -m`: on the development Windows machine, Smart App Control blocks the .exe
+# launchers that pip generates (pre-commit.exe, trailing-whitespace-fixer.exe, ...), while
+# the signed python.exe is allowed. So pre-commit itself and the pre-commit-hooks entries
+# run as Python modules. This behaves the same on Linux and in CI.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        entry: python -m pre_commit_hooks.trailing_whitespace_fixer
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+        entry: python -m pre_commit_hooks.end_of_file_fixer
+      - id: check-yaml
+        entry: python -m pre_commit_hooks.check_yaml
+      - id: check-toml
+        entry: python -m pre_commit_hooks.check_toml
+      - id: check-merge-conflict
+        entry: python -m pre_commit_hooks.check_merge_conflict
+      - id: check-added-large-files
+        entry: python -m pre_commit_hooks.check_added_large_files
+      - id: detect-private-key
+        entry: python -m pre_commit_hooks.detect_private_key
+
+  # ruff.exe (the real binary shipped in the ruff wheel) is not blocked; checked 2026-11-20.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6  # keep in step with ruff in requirements/development.txt
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format

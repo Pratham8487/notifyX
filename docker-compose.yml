@@ -1,0 +1,53 @@
+# Local development services.
+#   Start everything:      docker compose up -d
+#   Only what tests need:  docker compose up -d postgres redis
+#   Mailpit inbox:         http://localhost:8025
+# Values come from .env in this folder. Phase 6 adds the api, workers, beat,
+# outbox relay and monitoring services.
+#
+# PostgreSQL is published on POSTGRES_PORT (default 5432). A native PostgreSQL
+# service on the same port must be stopped first, or the container won't start.
+
+name: notifyx
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # web inbox
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

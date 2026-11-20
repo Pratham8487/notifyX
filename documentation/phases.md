@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-11-19 |
+| **Last updated** | 2026-11-20 |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [testing-strategy.md](testing-strategy.md) |
 
 The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) §4. Phases are built **in order**. The overview's advice applies: understand how a notification is created, stored and tracked *before* adding Redis and Celery.
@@ -11,7 +11,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 
 | Phase | Theme | Week | Testing focus | Status |
 |---|---|---|---|---|
-| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | ⬜ Not started |
+| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1 done) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | Unit + integration | ⬜ Not started |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | Unit + API + security | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | Integration + failure injection | ⬜ Not started |
@@ -46,12 +46,12 @@ A phase is done only when **all** of these hold:
 ### Tasks
 
 **1.1 Restructure the scaffold** (see [architecture.md §12.2](architecture.md#122-current-state--target))
-- [ ] Move the Django project to the repo root; rename the `notifyX/notifyX/` package to `config/`.
-- [ ] Split settings into `config/settings/{base,development,test,production}.py`; keep the existing production validation; switch to `DJANGO_SETTINGS_MODULE`.
-- [ ] Move `notifications` to `apps/notifications/`; remove the stub view and `app_name = "myapp"`.
-- [ ] Replace `requirements.txt` with `requirements/{base,development,production}.txt`; pin `psycopg` and `python-decouple`; remove `channels`.
-- [ ] Add `pyproject.toml` (ruff with `S` rules, coverage) and `.pre-commit-config.yaml`.
-- [ ] `docker-compose.yml` with `postgres`, `redis` (needed by the test settings' cache) and `mailpit` for local development.
+- [x] Move the Django project to the repo root; rename the `notifyX/notifyX/` package to `config/`.
+- [x] Split settings into `config/settings/{base,development,test,production}.py`; keep the existing production validation; switch to `DJANGO_SETTINGS_MODULE`.
+- [x] Move `notifications` to `apps/notifications/`; remove the stub view and `app_name = "myapp"`.
+- [x] Replace `requirements.txt` with `requirements/{base,development,production}.txt`; pin `psycopg` and `python-decouple`; remove `channels`.
+- [x] Add `pyproject.toml` (ruff with `S` rules, coverage) and `.pre-commit-config.yaml`.
+- [x] `docker-compose.yml` with `postgres`, `redis` (needed by the test settings' cache) and `mailpit` for local development.
 
 **1.2 Test foundation** (see [testing-strategy.md §4–6](testing-strategy.md#4-folder-structure)), set up *before* feature code
 - [ ] `requirements/development.txt` with pinned pytest, pytest-django, pytest-cov, pytest-mock, factory-boy, ruff.

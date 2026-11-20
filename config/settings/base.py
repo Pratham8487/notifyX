@@ -1,16 +1,20 @@
-import os
+"""Settings shared by every environment.
+
+development.py, test.py and production.py import everything from here and override
+only what differs. Pick one with DJANGO_SETTINGS_MODULE, e.g. config.settings.development.
+Environment variables are read only in this package (rules.md §3.1).
+"""
+
 from pathlib import Path
 
-from decouple import config, Csv
-from django.core.exceptions import ImproperlyConfigured
+from decouple import Csv, config
 
 # ============================================================
 # BASE CONFIGURATION
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-
-DJANGO_ENV = config("DJANGO_ENV", default="development").lower()
+# config/settings/base.py -> repository root
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = config("SECRET_KEY")
 
@@ -30,21 +34,6 @@ CSRF_TRUSTED_ORIGINS = config(
 
 
 # ============================================================
-# ENVIRONMENT VALIDATION
-# ============================================================
-
-if DJANGO_ENV not in ["development", "production", "testing"]:
-    raise ImproperlyConfigured(f"Invalid DJANGO_ENV: {DJANGO_ENV}")
-
-if DJANGO_ENV == "production":
-    if DEBUG:
-        raise ImproperlyConfigured("DEBUG must be False in production.")
-
-    if not ALLOWED_HOSTS:
-        raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
-
-
-# ============================================================
 # APPLICATION DEFINITION
 # ============================================================
 
@@ -56,7 +45,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     # Custom applications
-    "notifications",
+    "apps.notifications",
 ]
 
 
@@ -71,7 +60,7 @@ MIDDLEWARE = [
 ]
 
 
-ROOT_URLCONF = "notifyX.urls"
+ROOT_URLCONF = "config.urls"
 
 
 TEMPLATES = [
@@ -90,7 +79,7 @@ TEMPLATES = [
 ]
 
 
-WSGI_APPLICATION = "notifyX.wsgi.application"
+WSGI_APPLICATION = "config.wsgi.application"
 
 
 # ============================================================
@@ -126,19 +115,16 @@ DATABASES = {
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        "NAME": (
-            "django.contrib.auth.password_validation."
-            "UserAttributeSimilarityValidator"
-        ),
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
     },
     {
-        "NAME": ("django.contrib.auth.password_validation." "MinimumLengthValidator"),
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
     },
     {
-        "NAME": ("django.contrib.auth.password_validation." "CommonPasswordValidator"),
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
     },
     {
-        "NAME": ("django.contrib.auth.password_validation." "NumericPasswordValidator"),
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
 
@@ -163,43 +149,6 @@ USE_TZ = True
 STATIC_URL = "static/"
 
 STATIC_ROOT = BASE_DIR / "staticfiles"
-
-
-# ============================================================
-# SECURITY CONFIGURATION
-# ============================================================
-
-if DJANGO_ENV == "production":
-
-    SECURE_SSL_REDIRECT = config(
-        "SECURE_SSL_REDIRECT",
-        default=False,
-        cast=bool,
-    )
-
-    SESSION_COOKIE_SECURE = True
-
-    CSRF_COOKIE_SECURE = True
-
-    SECURE_CONTENT_TYPE_NOSNIFF = True
-
-    SECURE_HSTS_SECONDS = config(
-        "SECURE_HSTS_SECONDS",
-        default=31536000,
-        cast=int,
-    )
-
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = config(
-        "SECURE_HSTS_INCLUDE_SUBDOMAINS",
-        default=True,
-        cast=bool,
-    )
-
-    SECURE_HSTS_PRELOAD = config(
-        "SECURE_HSTS_PRELOAD",
-        default=False,
-        cast=bool,
-    )
 
 
 # ============================================================

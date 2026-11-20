@@ -1,0 +1,36 @@
+# Ruff (lint + format) and coverage configuration.
+# pytest is configured only in pytest.ini (rules.md §10).
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+# documentation/: ruff also formats Python blocks inside Markdown; the docs are
+# hand-written (and NotifyX_Project_Overview.md is read-only), so keep ruff out.
+extend-exclude = ["**/migrations/**", "documentation"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import sorting
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "S",   # flake8-bandit: security checks (e.g. S311 flags `random` for secrets)
+    "DJ",  # flake8-django
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]  # pytest checks with plain `assert`
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config", "tests"]
+
+[tool.coverage.run]
+source = ["apps"]
+branch = true
+omit = ["*/migrations/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

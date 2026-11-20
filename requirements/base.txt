@@ -1,9 +1,9 @@
-# command to execute this file: python -m pip install -r requirements.txt
+# Runtime dependencies, exact pins (rules.md §3.3).
+# Don't install this file directly; use development.txt or production.txt.
 amqp==5.4.2
 asgiref==3.13.0
 billiard==4.3.2
 celery==5.7.0
-channels==4.3.2
 click==8.5.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
@@ -12,9 +12,9 @@ Django==6.0.1
 djangorestframework==3.18.3
 kombu==5.7.0
 prompt_toolkit==3.0.53
-psycopg[binary]
+psycopg[binary]==3.3.9
 python-dateutil==2.9.0.post0
-python-decouple
+python-decouple==3.8
 redis==8.1.0
 six==1.17.0
 sqlparse==0.6.1
