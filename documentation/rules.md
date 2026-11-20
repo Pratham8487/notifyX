@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Applies to** | Every contributor: humans and AI coding assistants |
-| **Last updated** | 2026-11-19 |
-| **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) |
+| **Last updated** | 2026-11-20 |
+| **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [memory.md](memory.md) |
 
 **MUST / MUST NOT** are hard rules. **SHOULD** rules may be broken only with a stated reason in the PR or chat. If a rule conflicts with a request, stop and ask; do not quietly pick one.
 
@@ -23,6 +23,7 @@
 9. **No unmeasured claims.** Performance numbers come only from recorded runs in `documentation/benchmarks.md`.
 10. **When unsure, ask.** State assumptions explicitly; never guess at security, data model or API-contract decisions.
 11. **No git commands.** AI assistants run git only when the user specifically asks, with permission, for that one request (§2.5).
+12. **Keep `memory.md` current.** After every request, record your changes in [memory.md](memory.md), and also any manual changes found by scanning the repository (§2.6).
 
 ## 2. AI assistant boundaries
 
@@ -30,7 +31,7 @@
 
 Before writing code:
 
-1. Read the active phase in [phases.md](phases.md) and the related sections of [architecture.md](architecture.md).
+1. Read [memory.md](memory.md), then run the manual-change scan (§2.6) so you work from the repository's real state. Read the active phase in [phases.md](phases.md) and the related sections of [architecture.md](architecture.md).
 2. Restate the task and list the files you expect to touch.
 3. Check existing code for a pattern to follow before inventing a new one.
 
@@ -46,6 +47,7 @@ Before reporting done:
 - Run `ruff check .`, `ruff format --check .` and the **full** `pytest` suite (and `python manage.py makemigrations --check` if models changed).
 - Report exactly what ran and the actual results, including failures. "Should work" is not a result.
 - Tick a checkbox in [phases.md](phases.md) only when its acceptance criteria are met and tests pass.
+- Update [memory.md](memory.md) as the **last** step (§2.6).
 
 ### 2.2 Allowed without asking
 
@@ -94,6 +96,44 @@ Before reporting done:
   3. run only those command(s), for that specific request.
 - Permission covers **that one request only**. It does not carry over to later tasks, and it does not extend to related git commands the user didn't ask for.
 - To learn what changed, read the files directly or ask the user, rather than reaching for git.
+
+### 2.6 Project memory (`documentation/memory.md`)
+
+[memory.md](memory.md) is the project's running record: current status, repository snapshot, decisions, open questions, next steps and a dated work log. It must always match the repository.
+
+**After every request, AI assistants MUST update `memory.md`:**
+
+1. **Record your own changes.** Add a work-log entry (newest first) covering:
+   - the date and what was asked;
+   - files created, modified, moved or deleted (as links);
+   - decisions made;
+   - commands and tests run, with their actual results;
+   - anything left open.
+2. **Record manual changes.** Scan the repository (below) for changes made outside the assistant that `memory.md` doesn't yet describe. Record them in the same entry, marked **"Manual change (detected by scan)"**.
+3. **Update the affected sections:** current status, repository snapshot, decisions, open questions, next steps, and the **Last updated** / **Last repository scan** fields.
+4. **Write `memory.md` last**, after every other file change in the request. Its modification time is the baseline for the next scan.
+
+A request that only answers a question still runs the scan and updates **Last repository scan**. It adds a log entry only if a decision was made or the scan found changes.
+
+**How to scan (no git; see §2.5).** Run the scan at the **start** of the request, before making your own changes, so every hit is a manual change.
+
+- **New or edited files:** from the repository root, list files modified after `memory.md` was last written:
+
+  ```bash
+  find . -type f -newer documentation/memory.md \
+    -not -path "./.git/*" -not -path "*/venv/*" -not -path "*/.venv/*" \
+    -not -path "*/__pycache__/*" -not -name "*.pyc" -not -name ".env"
+  ```
+
+- **Moved or deleted files:** compare the current file tree with the *Repository snapshot* section of `memory.md`.
+- **Inspect each hit:** open the changed file (never `.env` or another secret file) and summarize the change in a line or two. If its purpose is unclear, record what changed and ask the user.
+- **Nothing found:** write "Scan: no manual changes" in the entry.
+
+**Content rules**
+
+- Facts only: what changed and why. No secrets, OTP codes, API keys or `.env` values; no large code dumps.
+- Never rewrite or delete past entries; correct a mistake with a new entry.
+- If `memory.md` and the repository disagree, the repository is the truth: fix `memory.md` and log the discrepancy.
 
 ## 3. Tech stack: use and avoid
 

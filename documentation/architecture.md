@@ -574,6 +574,7 @@ notifyX/                                   # repository root
 │   ├── rules.md                           # engineering + AI rules
 │   ├── phases.md                          # delivery plan and checklists
 │   ├── testing-strategy.md                # test layers, tools, commands, CI
+│   ├── memory.md                          # living project memory: status, snapshot, work log
 │   ├── benchmarks.md                      # recorded load-test results (Phase 6)
 │   └── ses-setup.md                       # SES identities, config set, SNS (Phase 5)
 ├── README.md                              # setup, usage, results (Phase 6)

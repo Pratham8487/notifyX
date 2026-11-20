@@ -33,6 +33,7 @@ A phase is done only when **all** of these hold:
 - [ ] Any deviation from [architecture.md](architecture.md) has been agreed and written back into the doc.
 - [ ] No secrets committed; no OTPs or API keys in logs.
 - [ ] Phase status in the table above is updated.
+- [ ] [memory.md](memory.md) is updated: status, repository snapshot and work log ([rules.md §2.6](rules.md#26-project-memory-documentationmemorymd)).
 
 ---
 
