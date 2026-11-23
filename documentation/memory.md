@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-11-20 |
-| **Last repository scan** | 2026-11-20 12:33 IST |
+| **Last repository scan** | 2026-11-20 13:02 IST (start of task 1.3; no changes found) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1 (restructure) and 1.2 (test foundation) ✅ done; next is task 1.3 (core building blocks) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1 (restructure), 1.2 (test foundation) and 1.3 (core building blocks) ✅ done; next is task 1.4 (API clients) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | Restructured to `config/` + `apps/` at the repository root (see §2); no models or endpoints yet |
-| Tests | 22 passing smoke tests in `tests/unit/`. Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control |
+| Code | `config/` + `apps/` layout. `apps/core` provides abstract models, the error envelope, request IDs, cursor pagination, `ClientScopedViewSet` and `validate_recipient()`. No concrete models or endpoints yet |
+| Tests | 87 passing, all in `tests/unit/`; coverage of `apps/` is 100% (141 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit tasks 1.1 and 1.2 (the user's own git). Decide Redis for API tests before task 1.4 (§4 item 10). Go-ahead for task 1.3 |
+| Waiting on the user | Commit tasks 1.1–1.3 (the user's own git). **Decide Redis for API tests before task 1.4** (§4 item 10). Go-ahead for task 1.4 |
 
 ## 2. Repository snapshot
 
@@ -52,16 +52,24 @@ notifyX/                              # repository root (contains .git)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
 │   ├── __init__.py
-│   ├── urls.py                       # admin/, api/v1/notifications/ → apps.notifications.urls
+│   ├── urls.py                       # admin/, api/v1/notifications/; handler404/handler500 → apps.core.views
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
-│       ├── base.py                   # shared; reads env via decouple
+│       ├── base.py                   # shared; reads env via decouple; rest_framework + apps.core; REST_FRAMEWORK (JSON only, handler, pagination); RequestIDMiddleware first
 │       ├── development.py            # DEBUG default True
 │       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider, dummy AWS env, OTP TTL 5 s
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
+│   ├── core/                         # task 1.3; label core; no tables
+│   │   ├── apps.py · models.py (UUIDModel, TimeStampedModel)
+│   │   ├── exceptions.py             # NotifyXError, NotFound, TemplateError, ServiceUnavailable, InvalidTransition, exception_handler
+│   │   ├── middleware.py             # RequestIDMiddleware (X-Request-ID)
+│   │   ├── pagination.py             # DefaultCursorPagination (-created_at, 50, max 200)
+│   │   ├── viewsets.py               # ClientScopedViewSet (client_field="api_client")
+│   │   ├── validators.py             # validate_recipient(), MAX_EMAIL_LENGTH = 254
+│   │   └── views.py                  # not_found / server_error (JSON envelope)
 │   └── notifications/                # name apps.notifications, label notifications
 │       ├── __init__.py · apps.py · admin.py · models.py · urls.py
 │       └── migrations/__init__.py
@@ -70,7 +78,8 @@ notifyX/                              # repository root (contains .git)
 │   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client
 │   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
 │   ├── factories.py                  # stub; factories come with their models
-│   ├── unit/                         # test_helpers.py, test_test_environment.py
+│   ├── testapp/                      # test-only app (Record model; no migrations), installed only by test settings
+│   ├── unit/                         # test_helpers, test_test_environment, test_validators, test_exceptions, test_middleware, test_core_models, test_pagination, test_viewsets
 │   └── api/ · integration/ · security/ · reliability/ · e2e/   # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6
 └── .env                              # created by the user from .env.example (gitignored; never read)
@@ -134,6 +143,13 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-20 | Smoke check uses 22 real smoke tests instead of an empty suite, because pytest exits 5 when no tests are collected | phases.md 1.2 |
 | 2026-11-20 | Ruff ignores S105/S106 in `tests/`, where dummy secrets are expected | pyproject.toml |
 | 2026-11-20 | **Rule:** updating `memory.md` is pre-approved; never ask permission, in any mode, including manual mode. The user declined ("not now") adding a Claude Code settings allow rule for it | rules.md rule 12, §2.2, §2.6 |
+| 2026-11-20 | `created_at` uses the database clock (`db_default=Now()`) (resolves §4 item 14). On PostgreSQL, Django returns the value right after `create()` (tested) | apps/core/models.py |
+| 2026-11-20 | Only Phase 1 errors exist now: `NotFound`, `TemplateError`, `ServiceUnavailable` and `InvalidTransition`. `RateLimited`, the OTP errors and `IdempotencyConflict` come in their phases | apps/core/exceptions.py |
+| 2026-11-20 | Error handling: every 5xx is logged at ERROR with `exc_info` and answered with `internal_error`/"Something went wrong." with empty details, except a deliberate `ServiceUnavailable` (503), which keeps its public message. DRF codes are mapped to the architecture codes (invalid → `validation_error`, not_authenticated → `authentication_failed`, permission_denied → `forbidden`, throttled → `rate_limited`), keeping the `WWW-Authenticate`/`Retry-After`/`Allow` headers. Django `handler404`/`handler500` return the same envelope | apps/core/exceptions.py, views.py |
+| 2026-11-20 | `X-Request-ID` is accepted only if it matches `[A-Za-z0-9_-]{1,64}`; otherwise a new UUID4 is generated | apps/core/middleware.py |
+| 2026-11-20 | `validate_recipient()` returns the normalized address. It rejects CR/LF first, then length > 254, then spaces, then Django's format check. It strips whitespace, lowercases only the domain and never logs the address. This is based on the user's own proposal, with the review fixes they approved | apps/core/validators.py |
+| 2026-11-20 | DRF is JSON only (renderer and parser), with `PAGE_SIZE` 50. Default DRF authentication stays until `ApiKeyAuthentication` arrives in 1.4 | config/settings/base.py |
+| 2026-11-20 | A test-only app (`tests/testapp`, `Record` model, no migrations) is installed only in test settings, to test the abstract models, pagination and `ClientScopedViewSet` against real PostgreSQL. `makemigrations --check` stays clean under both settings | tests/testapp, config/settings/test.py |
 
 ## 4. Open questions and pending confirmations
 
@@ -174,7 +190,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 11. `Notification` fields for later phases: add `otp_challenge_id`/`expires_at` (Phase 3), `idempotency_key`/`request_fingerprint` (Phase 4) and `delivered_at` (Phase 5) in their own phases, or all now. Proposed: in their own phases. `provider_message_id`, `attempt_count` and `last_error_code` come now (FR-2.4).
 12. Synchronous send in Phase 1: walk `PENDING → QUEUED → PROCESSING → SENT` inside the request (proposed: the state machine stays unchanged and `deliver()` stays identical to the Phase 2 task body), or add a `PENDING → PROCESSING` shortcut.
 13. `Notification.api_client` and `Notification.template` use `on_delete=PROTECT` (proposed; clients are deactivated, not deleted, and template versions are immutable).
-14. `created_at` comes from the database clock (`db_default=Now()`), matching the lifecycle timestamps (proposed).
+14. ~~`created_at` comes from the database clock (`db_default=Now()`), matching the lifecycle timestamps (proposed).~~ Approved and implemented 2026-11-20 (task 1.3).
 15. API contract details the docs leave open (proposed): GET responses don't echo `context`; list filter parameters are `status`, `kind`, `recipient`, `created_after` and `created_before`.
 
 The user asked (2026-11-20) for an explanation of the notification model and an implementation plan, and will approve before implementation starts.
@@ -183,14 +199,51 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits tasks 1.1 and 1.2 with their own git: `git add -A`, then `git commit`.
-2. Task 1.3: core building blocks (`apps/core`: abstract models, `NotifyXError` + exception handler, request-ID middleware, pagination + `ClientScopedViewSet`, `validate_recipient()`), test-first.
-3. Before task 1.4: decide §4 item 10 (Redis for API tests). Get the go-ahead on §4 items 3, 8 (runtime packages: Jinja2, drf-spectacular, django-filter) and 11–15.
+1. The user commits tasks 1.1–1.3 with their own git: `git add -A`, then `git commit`.
+2. Before task 1.4: decide §4 item 10 (Redis for API tests; 1.4 has the first `tests/api/` tests). Get the go-ahead on §4 items 3, 8 (runtime packages: Jinja2, drf-spectacular, django-filter), 11–13 and 15.
 4. Then tasks 1.4 (clients, with `client_app`/`auth_client` fixtures), 1.5 (templates), 1.6 (notifications, `notification_payload`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-20 — Phase 1 task 1.3: core building blocks (`apps/core`)
+
+**Asked:**
+- The user asked for an explanation of task 1.3, in two rounds of Q&A. Topics: what 1.3 is (the base before the notifications app, which is 1.6), which files hold the abstract models, the error envelope, cursor pagination vs. page numbers, tenant isolation and 404 vs. 403, and structlog.
+- The user proposed their own `validate_email_address()`. It was reviewed:
+  - it logged raw addresses (PII);
+  - it discarded the normalized value;
+  - it lowercased the local part;
+  - it had no explicit CR/LF check;
+  - the length check came after Django's, which accepts 256 characters (tested);
+  - spaces and length shared one error message;
+  - its docs said both 254 and 255.
+- The user then answered "ha" to the three decisions (`created_at` from the database clock, Phase 1 errors only, safe `X-Request-ID` rule) and to the revised validator.
+
+**Created**
+- `apps/core/`: [apps.py](../apps/core/apps.py), [models.py](../apps/core/models.py), [exceptions.py](../apps/core/exceptions.py), [middleware.py](../apps/core/middleware.py), [pagination.py](../apps/core/pagination.py), [viewsets.py](../apps/core/viewsets.py), [validators.py](../apps/core/validators.py), [views.py](../apps/core/views.py)
+- `tests/testapp/` (`apps.py`, `models.py`; test-only `Record` model)
+- Tests in `tests/unit/`: [test_validators.py](../tests/unit/test_validators.py), [test_exceptions.py](../tests/unit/test_exceptions.py), [test_middleware.py](../tests/unit/test_middleware.py), [test_core_models.py](../tests/unit/test_core_models.py), [test_pagination.py](../tests/unit/test_pagination.py), [test_viewsets.py](../tests/unit/test_viewsets.py)
+
+**Modified**
+- [config/settings/base.py](../config/settings/base.py): `rest_framework` and `apps.core` installed; `RequestIDMiddleware` first; `REST_FRAMEWORK` (exception handler, cursor pagination, `PAGE_SIZE` 50, JSON-only renderer and parser).
+- [config/settings/test.py](../config/settings/test.py): adds `tests.testapp` to `INSTALLED_APPS`.
+- [config/urls.py](../config/urls.py): `handler404`, `handler500`.
+- [phases.md](phases.md): 1.3 ticked; Phase 1 status updated.
+
+**TDD:** tests were written first. The first run failed for the expected reason (`ModuleNotFoundError: No module named 'apps.core'`). After implementing: **87 passed**.
+
+**Checks**
+- `ruff check .`: passed. `ruff format`: one test file reformatted, then "47 files already formatted".
+- `manage.py check`: development, test, and production (`DEBUG=False`, hosts set) all report "no issues".
+- `makemigrations --check`: "No changes detected" under development and under test settings.
+- Coverage of `apps/`: 100% (141 statements, 24 branches).
+- End-to-end with the Django test client and test settings: `GET /api/v1/does-not-exist/` with `X-Request-ID: demo-123` returned `404 application/json`, `X-Request-ID: demo-123` and the envelope. An unsafe ID (`bad id!`) was replaced by a UUID.
+
+**Scan:** no manual changes (13:02 IST). The later "file changed on disk" notice for `test_exceptions.py` was this request's own `ruff format`.
+
+**Commands run:** pytest (several runs, including coverage), ruff, `manage.py check`/`makemigrations --check`, and a Django test-client demo. No git commands.
 
 ### 2026-11-20 — Phase 1 task 1.2: test foundation; new rule on `memory.md`
 

@@ -15,6 +15,9 @@ DEBUG = False
 # A fast hasher keeps tests that create users quick. Never use it outside tests.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
+# Test-only app with a concrete model for testing apps.core base classes.
+INSTALLED_APPS = [*INSTALLED_APPS, "tests.testapp"]  # noqa: F405
+
 
 # ============================================================
 # DATABASE

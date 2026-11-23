@@ -44,12 +44,17 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # Third-party
+    "rest_framework",
     # Custom applications
+    "apps.core",
     "apps.notifications",
 ]
 
 
 MIDDLEWARE = [
+    # First, so every response (even errors from later middleware) carries X-Request-ID.
+    "apps.core.middleware.RequestIDMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -80,6 +85,20 @@ TEMPLATES = [
 
 
 WSGI_APPLICATION = "config.wsgi.application"
+
+
+# ============================================================
+# DJANGO REST FRAMEWORK
+# ============================================================
+
+# JSON only (architecture.md §10). API-key authentication is added in task 1.4.
+REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultCursorPagination",
+    "PAGE_SIZE": 50,
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+}
 
 
 # ============================================================

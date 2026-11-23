@@ -11,7 +11,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 
 | Phase | Theme | Week | Testing focus | Status |
 |---|---|---|---|---|
-| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1 and 1.2 done; some 1.2 fixtures come with 1.4–1.7) |
+| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.3 done; some 1.2 fixtures come with 1.4–1.7) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | Unit + integration | ⬜ Not started |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | Unit + API + security | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | Integration + failure injection | ⬜ Not started |
@@ -63,11 +63,11 @@ A phase is done only when **all** of these hold:
 - [x] Smoke check: `python -m pytest` runs green with `--strict-markers`. It has 22 smoke tests (`tests/unit/test_helpers.py`, `tests/unit/test_test_environment.py`) rather than an empty suite, because pytest exits 5 when no tests are collected.
 
 **1.3 Core building blocks** — `apps/core`
-- [ ] Abstract `TimeStampedModel` and `UUIDModel`.
-- [ ] `NotifyXError` hierarchy and DRF exception handler with the error envelope.
-- [ ] Request-ID middleware (accepts `X-Request-ID` or generates one; echoed in the response).
-- [ ] Cursor pagination defaults; `ClientScopedViewSet` base.
-- [ ] `apps/core/validators.py`: `validate_recipient()`.
+- [x] Abstract `TimeStampedModel` and `UUIDModel`.
+- [x] `NotifyXError` hierarchy and DRF exception handler with the error envelope. (Phase 1 errors only: `NotFound`, `TemplateError`, `ServiceUnavailable`, `InvalidTransition`; Django `handler404`/`handler500` also return the envelope.)
+- [x] Request-ID middleware (accepts `X-Request-ID` or generates one; echoed in the response).
+- [x] Cursor pagination defaults; `ClientScopedViewSet` base.
+- [x] `apps/core/validators.py`: `validate_recipient()`.
 
 **1.4 API clients** — `apps/clients`
 - [ ] `APIClient` model (prefix + SHA-256 hash, `from_email`, `is_active`).
