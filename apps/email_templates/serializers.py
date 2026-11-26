@@ -2,6 +2,7 @@
 
 from rest_framework import serializers
 
+from apps.core.serializers import APIModelSerializer
 from apps.email_templates.models import EmailTemplate
 
 # Input limits (rules.md §9): bodies at most 256 KB of UTF-8; one-line subject.
@@ -9,7 +10,7 @@ MAX_BODY_BYTES = 256 * 1024
 MAX_SUBJECT_LENGTH = EmailTemplate._meta.get_field("subject").max_length
 
 
-class EmailTemplateSerializer(serializers.ModelSerializer):
+class EmailTemplateSerializer(APIModelSerializer):
     """What clients see. The owning client is implied by the API key, so it is not shown."""
 
     class Meta:

@@ -1,0 +1,114 @@
+"""Input validation and output shape for the notification API (no side effects; rules.md §4)."""
+
+import json
+from typing import Any
+
+from rest_framework import serializers
+
+from apps.core import validators
+from apps.core.serializers import APIModelSerializer
+from apps.email_templates.models import EmailTemplate
+from apps.notifications.enums import Priority
+from apps.notifications.models import Notification
+
+# Input limit (rules.md §9): `context` is at most 32 KB of compact UTF-8 JSON.
+MAX_CONTEXT_BYTES = 32 * 1024
+TEMPLATE_NAME_LENGTH = EmailTemplate._meta.get_field("name").max_length
+
+
+class NotificationCreateSerializer(serializers.Serializer):
+    """Body of POST /api/v1/notifications/.
+
+    There is no `kind`: this endpoint always creates STANDARD notifications. OTP emails come
+    only from the OTP endpoint (Phase 3), so client input can never reach the OTP queue.
+    """
+
+    # Not trimmed here: validate_recipient() rejects CR/LF anywhere, then strips.
+    recipient = serializers.CharField(trim_whitespace=False)
+    template = serializers.SlugField(max_length=TEMPLATE_NAME_LENGTH)
+    priority = serializers.CharField(required=False, default=Priority.NORMAL)
+    context = serializers.JSONField(required=False, default=dict)
+
+    def validate_recipient(self, value: str) -> str:
+        return validators.validate_recipient(value)
+
+    def validate_priority(self, value: str) -> str:
+        normalized = value.upper()
+        if normalized not in Priority.values:
+            raise serializers.ValidationError("Must be high, normal or low.")
+        return normalized
+
+    def validate_context(self, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Must be a JSON object.")
+        if _contains_nul(value):
+            # PostgreSQL JSONB can't store U+0000; without this the INSERT fails with a 500.
+            raise serializers.ValidationError("Must not contain NUL (\\u0000) characters.")
+        size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+        if size > MAX_CONTEXT_BYTES:
+            raise serializers.ValidationError(
+                f"Must be at most {MAX_CONTEXT_BYTES // 1024} KB of JSON."
+            )
+        return value
+
+
+class NotificationAcceptedSerializer(APIModelSerializer):
+    """The 202 response to POST (architecture.md §10)."""
+
+    class Meta:
+        model = Notification
+        fields = ["id", "status", "kind", "created_at"]
+        read_only_fields = fields
+
+
+class _BlankAsNullField(serializers.CharField):
+    def to_representation(self, value: str) -> str | None:
+        return value or None
+
+
+class NotificationSerializer(APIModelSerializer):
+    """GET detail and list items (PRD FR-2.4).
+
+    `context` is never echoed: it can hold personal data, and the client already has it.
+    """
+
+    template = serializers.CharField(source="template.name", read_only=True)
+    template_version = serializers.IntegerField(source="template.version", read_only=True)
+    last_error_code = _BlankAsNullField(read_only=True)
+
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "status",
+            "kind",
+            "priority",
+            "recipient",
+            "template",
+            "template_version",
+            "attempt_count",
+            "last_error_code",
+            "provider_message_id",
+            "created_at",
+            "queued_at",
+            "processing_started_at",
+            "sent_at",
+            "failed_at",
+        ]
+        read_only_fields = fields
+
+
+def _contains_nul(value: Any) -> bool:
+    """True if any key or string inside `value` contains U+0000. Iterative: no recursion."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                return True
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False

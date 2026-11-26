@@ -11,7 +11,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 
 | Phase | Theme | Week | Testing focus | Status |
 |---|---|---|---|---|
-| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.5 done; two 1.2 fixtures come with 1.6–1.7) |
+| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.6 done; the `fake_provider` fixture comes with 1.7) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | Unit + integration | ⬜ Not started |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | Unit + API + security | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | Integration + failure injection | ⬜ Not started |
@@ -59,7 +59,7 @@ A phase is done only when **all** of these hold:
 - [x] `config/settings/test.py`: dedicated test DB, Redis db 10–12, fake provider, dummy AWS credentials, short OTP TTL, logs capturable by `caplog`. (`OTP_HASH_SECRET` and the Fernet key come in Phase 3 with `cryptography`.)
 - [x] `tests/` layout (`unit/`, `api/`, `integration/`, `security/`, `reliability/`, `e2e/`) plus `load_tests/`.
 - [x] `tests/conftest.py`: folder-based markers, `api_client`, Redis flush guard (`tests/helpers.py`), `tests/factories.py`.
-- [ ] Fixtures that need later models, added with their tasks: ~~`client_app`, `other_client_app`, `auth_client` (1.4)~~ done in 1.4; still to come: `notification_payload` (1.6), `fake_provider` (1.7).
+- [ ] Fixtures that need later models, added with their tasks: ~~`client_app`, `other_client_app`, `auth_client` (1.4)~~ done in 1.4; ~~`notification_payload` (1.6)~~ done in 1.6, with `order_receipt_template`; still to come: `fake_provider` (1.7).
 - [x] Smoke check: `python -m pytest` runs green with `--strict-markers`. It has 22 smoke tests (`tests/unit/test_helpers.py`, `tests/unit/test_test_environment.py`) rather than an empty suite, because pytest exits 5 when no tests are collected.
 
 **1.3 Core building blocks** — `apps/core`
@@ -80,9 +80,9 @@ A phase is done only when **all** of these hold:
 - [x] `POST /api/v1/templates/`, `GET` list/detail, `PUT` creates a new version.
 
 **1.6 Notifications** — `apps/notifications`
-- [ ] `Notification` model with status, kind, priority, timestamps, indexes (architecture §7).
-- [ ] `enums.py` with statuses and the transition table; `services.transition()` as a conditional `UPDATE`.
-- [ ] `POST /api/v1/notifications/` (validates and test-renders the template), `GET` detail, `GET` list with filters.
+- [x] `Notification` model with status, kind, priority, timestamps, indexes (architecture §7). (Phase 1 columns only; OTP, idempotency and `delivered_at` columns come in their phases.)
+- [x] `enums.py` with statuses and the transition table; `services.transition()` as a conditional `UPDATE`.
+- [x] `POST /api/v1/notifications/` (validates and test-renders the template), `GET` detail, `GET` list with filters (`status`, `kind`, `recipient`, `created_after`, `created_before`; django-filter).
 
 **1.7 Providers and basic sending** — `apps/providers`
 - [ ] `EmailProvider` protocol, `EmailMessage`, `SendResult`, `TransientProviderError`, `PermanentProviderError`.

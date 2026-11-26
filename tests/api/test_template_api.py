@@ -41,6 +41,13 @@ def test_create_returns_201_with_version_1(auth_client):
     assert "api_client" not in body
 
 
+def test_timestamps_are_ist(auth_client):
+    """Architecture §10: ISO-8601 in IST, always with the +05:30 offset."""
+    created_at = create(auth_client).json()["created_at"]
+    assert created_at.endswith("+05:30")
+    assert auth_client.get(detail_url("order_receipt")).json()["created_at"] == created_at
+
+
 def test_create_requires_an_api_key(api_client):
     response = create(api_client)
     assert response.status_code == 401

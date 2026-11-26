@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft v1.0 |
-| **Last updated** | 2026-11-19 |
+| **Last updated** | 2026-11-26 |
 | **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
 This document describes **how NotifyX works**: components, request flows, data model, queue topology, reliability and security design, folder structure and tech stack. The *why* behind each major choice is summarized in §15 (decision log).
@@ -353,15 +353,15 @@ Constraint: unique `(api_client, name, version)` with `nulls_distinct=False`. Ro
 | `recipient` | email | Indexed with `api_client` |
 | `context` | JSONB | ≤ 32 KB; **never contains OTP codes** |
 | `status` | enum (§6) | Indexed with `api_client` |
-| `otp_challenge_id` | UUID, nullable | OTP only |
-| `expires_at` | timestamptz, nullable | OTP only |
-| `idempotency_key` / `request_fingerprint` | varchar(255) / char(64), nullable | Unique `(api_client, idempotency_key)` when not null |
+| `otp_challenge_id` | UUID, nullable | OTP only (added in Phase 3) |
+| `expires_at` | timestamptz, nullable | OTP only (added in Phase 3) |
+| `idempotency_key` / `request_fingerprint` | varchar(255) / char(64), nullable | Unique `(api_client, idempotency_key)` when not null (added in Phase 4) |
 | `provider_message_id` | varchar(255), nullable | Unique when not null |
 | `attempt_count` | int | — |
-| `last_error_code` | varchar(100), nullable | Sanitized; no PII |
-| `queued_at`, `processing_started_at`, `sent_at`, `delivered_at`, `failed_at` | timestamptz, nullable | Latency metrics; set with DB clock |
+| `last_error_code` | varchar(100), blank (`""` when unset, not NULL) | Sanitized; no PII. The API returns `null` when empty |
+| `queued_at`, `processing_started_at`, `sent_at`, `delivered_at`, `failed_at` | timestamptz, nullable | Latency metrics; set with DB clock by `services.transition()`. `delivered_at` is added in Phase 5 |
 
-Indexes: `(api_client, created_at DESC)`, `(api_client, status)`, `(status, processing_started_at)` for stale-lease recovery.
+Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)`, `(api_client, kind, created_at DESC)` and `(api_client, recipient, created_at DESC)` (one per list filter), plus `(status, processing_started_at)` for stale-lease recovery. The `api_client` foreign key has no index of its own, because every composite index starts with it. Check constraints keep `status`, `kind` and `priority` within their enums.
 
 ### `NotificationAttempt`
 
@@ -471,7 +471,9 @@ The API's `on_commit` fast path claims its own event with the same `SKIP LOCKED`
 
 **Conventions**
 
-- Base path `/api/v1/`; JSON only; UUID identifiers; ISO-8601 UTC timestamps.
+- Base path `/api/v1/`; JSON only; UUID identifiers.
+- Timestamps: ISO-8601 in IST (`Asia/Kolkata`), always with the offset, e.g. `2026-11-19T15:45:02.481+05:30`. A time sent without an offset (e.g. a list filter) is read as IST. (Decided 2026-11-26.)
+- Request bodies may nest at most 32 levels of objects/arrays; deeper JSON gets `400 validation_error`.
 - Auth header: `Authorization: Api-Key <key>` (except the webhook, which is authenticated by SNS signature).
 - Pagination: cursor-based, `?cursor=…&page_size=` (default 50, max 200).
 - Throttling headers: `429` responses carry `Retry-After`.
@@ -515,7 +517,7 @@ HTTP/1.1 202 Accepted
   "id": "6f1c7a52-3b0e-4f6e-9d8a-1d2c3b4a5e6f",
   "status": "PENDING",
   "kind": "STANDARD",
-  "created_at": "2026-11-19T10:15:02.481Z"
+  "created_at": "2026-11-19T15:45:02.481+05:30"
 }
 ```
 
@@ -614,6 +616,8 @@ notifyX/                                   # repository root
 │   │   ├── redis.py                       # Redis connection factories per db
 │   │   ├── crypto.py                      # HMAC, Fernet, constant-time helpers
 │   │   ├── validators.py                  # validate_recipient() and shared input validators
+│   │   ├── parsers.py                     # SafeJSONParser (32-level nesting limit)
+│   │   ├── serializers.py                 # APIModelSerializer (timestamps in IST)
 │   │   ├── metrics.py                     # Prometheus metric definitions
 │   │   └── views.py                       # health checks
 │   ├── clients/
@@ -778,3 +782,4 @@ gunicorn and Celery prefork both run multiple processes, so `prometheus_client` 
 | D13 | Retry and DLQ ownership in Celery; botocore retries disabled (`max_attempts=1`) | One visible retry layer; attempt counts stay accurate | Stacked botocore + Celery retries |
 | D14 | Celery over Django 6's built-in `django.tasks` | `django.tasks` ships no production worker backend; Celery provides routing, retries and beat | `django.tasks` |
 | D15 | pytest + pytest-django as the test foundation; real PostgreSQL, Redis and an embedded Celery worker for integration tests; Locust for load | One runner; tests exercise transactions, routing and serialization as they run in production | Django's test runner; SQLite; Celery eager mode; fakeredis |
+| D16 | API timestamps in IST (`+05:30`, always with the offset), pinned by `apps.core.serializers.APIModelSerializer` (user decision, 2026-11-26) | The project and its users are in India; the offset keeps every value unambiguous | UTC with `Z` |

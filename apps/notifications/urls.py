@@ -1,10 +1,12 @@
-"""Notification API routes, mounted at /api/v1/notifications/.
+"""Notification API routes, mounted at /api/v1/notifications/ by config/urls.py."""
 
-The real endpoints arrive in Phase 1 task 1.6.
-"""
+from rest_framework.routers import SimpleRouter
 
-from django.urls import URLPattern, URLResolver
+from apps.notifications.views import NotificationViewSet
 
 app_name = "notifications"
 
-urlpatterns: list[URLPattern | URLResolver] = []
+router = SimpleRouter()
+router.register("", NotificationViewSet, basename="notification")
+
+urlpatterns = router.urls

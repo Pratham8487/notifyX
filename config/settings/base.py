@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     # Third-party
     "rest_framework",
+    "django_filters",
     # Custom applications
     "apps.core",
     "apps.clients",
@@ -99,9 +100,12 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultCursorPagination",
+    # Used only by viewsets that set filterset_class (rules.md §3.1: django-filter).
+    "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
     "PAGE_SIZE": 50,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
-    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    # DRF's JSONParser plus a 32-level nesting limit (deep JSON was a 500).
+    "DEFAULT_PARSER_CLASSES": ["apps.core.parsers.SafeJSONParser"],
 }
 
 

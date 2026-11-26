@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-11-26 |
-| **Last repository scan** | 2026-11-26 12:27 IST (Q&A: explained task 1.6 and asked §4 items 11–13 and 15 again, plus django-filter (item 8). django-filter 26.2 is still the latest release; it supports Django 6.0 and Python 3.14 and depends only on Django. No changes found.) · 12:26 IST, from another session: gave the user commit commands for tasks 1.1–1.5; no git run by the assistant; no changes found |
+| **Last repository scan** | 2026-11-26 16:18 IST (git and pip commands given to the user; no manual changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1–1.5 ✅ done (restructure, test foundation, core building blocks, API clients, email templates); next is task 1.6 (notifications) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1–1.6 ✅ done (restructure, test foundation, core building blocks, API clients, email templates, notifications); next is task 1.7 (providers and basic sending) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and the first public endpoints: `/api/v1/templates/` |
-| Tests | 237 passing (unit 156, api 32, security 48, integration 1); coverage of `apps/` is 100% (473 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()` and `/api/v1/notifications/` (POST 202, GET list with filters, GET detail). Nothing is sent yet (1.7) |
+| Tests | 500 passing (unit 340, api 106, security 52, integration 2); coverage of `apps/` is 100% (739 statements, 110 branches). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit tasks 1.1–1.5 (the user's own git). For task 1.6: approve django-filter (§4 item 8) and answer items 11–13 and 15 |
+| Waiting on the user | Commit task 1.6 and its follow-up (and 1.1–1.5 if not yet committed), with the user's own git. Nothing else is open for 1.6 |
 
 ## 2. Repository snapshot
 
@@ -47,7 +47,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── testing-strategy.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5)
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
@@ -56,7 +56,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
-│       ├── base.py                   # shared; reads env via decouple; rest_framework + apps.core; REST_FRAMEWORK (JSON only, handler, pagination); RequestIDMiddleware first
+│       ├── base.py                   # shared; reads env via decouple; rest_framework, django_filters + apps.*; REST_FRAMEWORK (JSON only, handler, pagination, DjangoFilterBackend); RequestIDMiddleware first
 │       ├── development.py            # DEBUG default True
 │       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider, dummy AWS env, OTP TTL 5 s
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
@@ -83,20 +83,27 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── pagination.py             # DefaultCursorPagination (-created_at, 50, max 200)
 │   │   ├── viewsets.py               # ClientScopedViewSet (client_field="api_client")
 │   │   ├── validators.py             # validate_recipient(), MAX_EMAIL_LENGTH = 254
+│   │   ├── serializers.py            # api_time_zone(), APIDateTimeField, APIModelSerializer (API timestamps in IST, +05:30)
+│   │   ├── parsers.py                # SafeJSONParser: DRF JSONParser + 32-level nesting limit (deep JSON was a 500)
 │   │   └── views.py                  # not_found / server_error (JSON envelope)
-│   └── notifications/                # name apps.notifications, label notifications
-│       ├── __init__.py · apps.py · admin.py · models.py · urls.py
-│       └── migrations/__init__.py
+│   └── notifications/                # task 1.6; name apps.notifications, label notifications
+│       ├── enums.py                  # Status (8), Kind, Priority; TRANSITIONS table; can_transition()
+│       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs)
+│       ├── services.py               # create_notification(), transition() (conditional UPDATE, DB-clock timestamps)
+│       ├── serializers.py            # create input (32 KB / no-NUL context), 202 shape, detail/list shape (no context)
+│       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = UTC
+│       ├── views.py (NotificationViewSet) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only)
+│       └── migrations/0001_create_notification.py
 ├── tests/
 │   ├── __init__.py
-│   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client
+│   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client, client fixtures, order_receipt_template, notification_payload
 │   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
-│   ├── factories.py                  # stub; factories come with their models
+│   ├── factories.py                  # ClientAppFactory, EmailTemplateFactory, NotificationFactory
 │   ├── testapp/                      # test-only app (Record model, /whoami/ view + urls; no migrations), installed only by test settings
-│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services, template admin
-│   ├── api/                          # test_authentication.py, test_template_api.py (Redis guard active)
-│   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s)
-│   ├── integration/                  # test_template_versions.py (concurrent PUTs, transaction=True)
+│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services/admin, state machine, notification services/admin, parsers, core serializers
+│   ├── api/                          # test_authentication.py, test_template_api.py, test_notification_api.py, test_json_limits.py (Redis guard active)
+│   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s: templates and notifications)
+│   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6
 └── .env                              # created by the user from .env.example (gitignored; never read)
@@ -184,6 +191,17 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-26 | The core exception handler maps Django `ValidationError` (raised by services) to `400 validation_error`, using `message_dict`, or `non_field_errors` for a plain message | apps/core/exceptions.py |
 | 2026-11-26 | Known gap: the Jinja2 sandbox doesn't cap CPU time (e.g. nested loops); Celery task time limits come in Phase 2. Rendered output size is not capped | rendering.py docstring |
 | 2026-11-26 | **New apps are created with `startapp`** (the user chose option b), then fixed to project conventions. The steps: `mkdir apps\<name>` and `python manage.py startapp <name> apps\<name>`. Then in `apps.py` set `name="apps.<name>"` and `label`. Delete `tests.py` (tests live in `tests/`). Remove the placeholder imports and comments in `models.py`/`admin.py`/`views.py` (ruff F401), and run `ruff format` | next apps: providers (1.7), otp (Phase 3), analytics (Phase 5) |
+| 2026-11-26 | User answers for task 1.6, all option (a): later-phase `Notification` columns come in their phases (item 11); the Phase 1 synchronous send walks `PENDING → QUEUED → PROCESSING → SENT` with the state machine unchanged (item 12, implemented in 1.7); both FKs `on_delete=PROTECT` (item 13); GET never echoes `context`, and the list filters are `status`, `kind`, `recipient`, `created_after`, `created_before` (item 15). django-filter 26.2 approved and installed (item 8) | apps/notifications |
+| 2026-11-26 | `transition(notification_id, to, *, allowed_from, **fields) -> bool`. It checks every `allowed_from → to` pair against `enums.TRANSITIONS` before touching the database (`InvalidTransition` otherwise, also for an empty `allowed_from`). Then it runs one conditional UPDATE that writes the status, the lifecycle timestamp (`queued_at`/`processing_started_at`/`sent_at`/`failed_at`) and `updated_at`, all with `Now()`, plus `fields`. `fields` may not set `status` or the timestamp the call writes (`TypeError`). It returns False for zero rows (no-op) | services.py |
+| 2026-11-26 | POST: an unknown (or another client's) template gives `400 template_error`, details `{"template": ["Unknown template: x"]}` (testing-strategy §8), not 404. `kind` is not an input; this endpoint always creates `STANDARD`. The response is `202 {id, status, kind, created_at}` | services.py, serializers.py |
+| 2026-11-26 | `context`: a JSON object, at most 32 KB of compact UTF-8 JSON (bytes, not characters), with no U+0000 in any key or string. PostgreSQL JSONB can't store U+0000; without the check the INSERT fails with 500 (verified by a mutation run). `priority` and the `status`/`kind` filters accept any case; values are stored and returned in UPPERCASE | serializers.py, filters.py |
+| 2026-11-26 | Detail/list shape: `id, status, kind, priority, recipient, template` (name)`, template_version, attempt_count, last_error_code, provider_message_id, created_at, queued_at, processing_started_at, sent_at, failed_at`. No `context` and no `updated_at`. `last_error_code` is stored as `""` (as `from_email`) and returned as `null`; `provider_message_id` is a nullable unique column | serializers.py, models.py |
+| 2026-11-26 | Notification timestamps are output in UTC with `Z` (architecture §10) through the new `apps/core/serializers.UTCModelSerializer`. DRF otherwise uses `TIME_ZONE` (+05:30). The templates API still outputs +05:30 (open item 20) **(superseded the same day by the IST decision below)** | apps/core/serializers.py |
+| 2026-11-26 | **API timestamps are IST** (user's answer to item 20: "IST ma"). Every API timestamp is ISO-8601 in `Asia/Kolkata` with the offset (`2026-11-26T15:30:00+05:30`); a filter time without an offset is read as IST. Pinned in `apps/core/serializers.py` (`APIDateTimeField`, `APIModelSerializer`, `api_time_zone()` from `TIME_ZONE`), so `timezone.activate()` elsewhere can't change it. Used by the notification and template serializers. architecture.md §10 and decision D16 updated | apps/core/serializers.py, filters.py |
+| 2026-11-26 | **JSON bodies nest at most 32 levels** (item 22, user said yes). `apps/core/parsers.SafeJSONParser` is the DRF default parser: it turns a parser `RecursionError` and any body deeper than 32 levels into `400 validation_error` "JSON is nested deeper than 32 levels.". Probe before the fix: depths up to 10,000 were stored (202); 16,000 parsed but `json.dumps` raised `RecursionError` (500); about 20,000 broke the parser (500) | apps/core/parsers.py, base.py |
+| 2026-11-26 | architecture.md §7 wording approved (item 21) and edited: the five indexes as built, the `api_client` FK without its own index, the check constraints, `last_error_code` stored `""` and returned `null`, and the columns arriving in Phases 3/4/5. Also §10 (IST, depth limit, example), §12.1 tree (`parsers.py`, `serializers.py`) and D16 | architecture.md |
+| 2026-11-26 | Filters: `recipient` is normalized like on create (domain lowercased); `created_after` is inclusive, `created_before` exclusive; a time without an offset is read as UTC. An invalid value gives `400 validation_error` naming the parameter. `DjangoFilterBackend` is the global `DEFAULT_FILTER_BACKENDS`, and is active only where a viewset sets `filterset_class` | filters.py, base.py |
+| 2026-11-26 | Indexes: `(api_client, -created_at)`, `(api_client, status, -created_at)`, `(api_client, kind, -created_at)`, `(api_client, recipient, -created_at)` (one per list filter, rules §5) and `(status, processing_started_at)`. The `api_client` FK has `db_index=False`, because every composite index starts with it. DB check constraints on `status`, `kind` and `priority`. The admin is view-only. `notification_created` is logged at INFO with IDs and the template name/version, never the recipient or context (stdlib logging until structlog) | models.py, admin.py, services.py |
 
 ## 4. Open questions and pending confirmations
 
@@ -200,7 +218,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 **Raised 2026-11-20 in the Phase 1 notification plan, awaiting the user:**
 
 8. Dependencies for Phase 1 (ask-first, rules §2.3). Versions from the dry run:
-   - **Runtime:** Jinja2 3.1.6 approved and installed 2026-11-26 (with MarkupSafe 3.0.4). drf-spectacular 0.30.0 (1.8) and django-filter 26.2 (1.6) *still pending*.
+   - **Runtime:** Jinja2 3.1.6 approved and installed 2026-11-26 (with MarkupSafe 3.0.4). django-filter 26.2 approved and installed 2026-11-26 (task 1.6). drf-spectacular 0.30.0 (1.8) *still pending*.
    - **Dev:** all approved and installed 2026-11-20 (ruff and pre-commit for 1.1; pytest, pytest-django, pytest-cov, pytest-mock and factory-boy for 1.2).
    - **Pins and removals:** approved and done 2026-11-20.
 9. ~~Local PostgreSQL port.~~ Decided 2026-11-20: compose publishes on 5432 (see §3).
@@ -227,11 +245,17 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
     **Update 2026-11-20 (task 1.2):** implemented as documented. Probed with a temporary `tests/api/` test (deleted afterwards): with Redis down, every api/integration/security/reliability test errors with `redis.exceptions.TimeoutError: Timeout connecting to server`, from the guard. **Decide before task 1.4's first API test:**
     - (a) start Docker Desktop and run `docker compose up -d redis` (proposed; Mailpit needs Docker anyway);
     - (b) LocMemCache, and disable the guard until Redis is needed.
-11. `Notification` fields for later phases: add `otp_challenge_id`/`expires_at` (Phase 3), `idempotency_key`/`request_fingerprint` (Phase 4) and `delivered_at` (Phase 5) in their own phases, or all now. Proposed: in their own phases. `provider_message_id`, `attempt_count` and `last_error_code` come now (FR-2.4).
-12. Synchronous send in Phase 1: walk `PENDING → QUEUED → PROCESSING → SENT` inside the request (proposed: the state machine stays unchanged and `deliver()` stays identical to the Phase 2 task body), or add a `PENDING → PROCESSING` shortcut.
-13. `Notification.api_client` and `Notification.template` use `on_delete=PROTECT` (proposed; clients are deactivated, not deleted, and template versions are immutable).
+11. ~~`Notification` fields for later phases: add `otp_challenge_id`/`expires_at` (Phase 3), `idempotency_key`/`request_fingerprint` (Phase 4) and `delivered_at` (Phase 5) in their own phases, or all now. Proposed: in their own phases. `provider_message_id`, `attempt_count` and `last_error_code` come now (FR-2.4).~~ Answered (a), in their own phases, 2026-11-26.
+12. ~~Synchronous send in Phase 1: walk `PENDING → QUEUED → PROCESSING → SENT` inside the request (proposed: the state machine stays unchanged and `deliver()` stays identical to the Phase 2 task body), or add a `PENDING → PROCESSING` shortcut.~~ Answered (a), the full path, 2026-11-26; implemented in 1.7.
+13. ~~`Notification.api_client` and `Notification.template` use `on_delete=PROTECT` (proposed; clients are deactivated, not deleted, and template versions are immutable).~~ Answered (a) and implemented 2026-11-26.
 14. ~~`created_at` comes from the database clock (`db_default=Now()`), matching the lifecycle timestamps (proposed).~~ Approved and implemented 2026-11-20 (task 1.3).
-15. API contract details the docs leave open (proposed): GET responses don't echo `context`; list filter parameters are `status`, `kind`, `recipient`, `created_after` and `created_before`.
+15. ~~API contract details the docs leave open (proposed): GET responses don't echo `context`; list filter parameters are `status`, `kind`, `recipient`, `created_after` and `created_before`.~~ Answered (a) and implemented 2026-11-26.
+
+**Raised 2026-11-26 during task 1.6, awaiting the user:**
+
+20. ~~**Templates API timestamps.** `/api/v1/templates/` outputs `created_at` in `TIME_ZONE` (`2026-11-26T15:30:00+05:30`; checked), while architecture §10 says UTC and the notification endpoints now output `2026-11-26T10:00:00Z`. Proposed: switch `EmailTemplateSerializer` to `UTCModelSerializer` (a one-line change, plus a test). It changes a public response format, so it is ask-first.~~ Answered "IST ma" 2026-11-26: every API timestamp is IST instead (see §3).
+21. ~~**Proposed `architecture.md` §7 wording (ask-first):** list the five `Notification` indexes as built; `last_error_code` is stored as `""` and returned as `null`; mark `otp_challenge_id`/`expires_at`, `idempotency_key`/`request_fingerprint` and `delivered_at` as arriving in Phases 3, 4 and 5.~~ Approved ("yes") and edited 2026-11-26.
+22. ~~**Deeply nested JSON gives 500 (pre-existing; every JSON POST endpoint).** A 200 KB body nested 100,000 levels makes DRF's `JSONParser` raise `RecursionError`, which is not a parse error, so the handler answers `500 internal_error`. Verified at the parser level, not through an endpoint. Proposed fix: a JSON parser in `apps/core` that turns `RecursionError` into `400 validation_error`, with a test.~~ Approved ("yes") and fixed 2026-11-26 with a 32-level limit (see §3).
 
 The user asked (2026-11-20) for an explanation of the notification model and an implementation plan, and will approve before implementation starts.
 
@@ -239,13 +263,97 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits tasks 1.1–1.5 with their own git: `git add -A`, then `git commit`.
-2. Before task 1.6: approve django-filter 26.2 (§4 item 8) and answer items 11–13 and 15 (Notification fields, sync send path, `on_delete=PROTECT`, list filters / no `context` echo). drf-spectacular is for 1.8.
-3. Then tasks 1.6 (notifications, `notification_payload`, `order_receipt_template` fixture, cross-tenant tests in `security/test_api_permissions.py`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
+1. The user commits task 1.6 and its follow-up (and 1.1–1.5 if not yet committed) with their own git: `git add -A`, then `git commit`.
+2. Task 1.7: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12).
+3. Then 1.8 (drf-spectacular; dependency approval still pending).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-26 — Git and pip commands for committing task 1.6
+
+**Asked:** "give me the git commands" (to commit task 1.6 and its follow-up), then "Also give me the pip install -r requirements.txt too".
+
+**Answer (commands for the user to run; the assistant ran none of them):**
+- Install: there is no root `requirements.txt`. The command is `python -m pip install -r requirements/development.txt` in the activated `.venv` (it pulls in `base.txt`; `production.txt` is for servers). `python -m pip` because Smart App Control blocks pip's `.exe` launchers. Expected result: mostly "already satisfied" (django-filter 26.2 was installed during task 1.6).
+- Git: `git status`, `git add -A`, `git status` again (confirm `.env`, `.venv/` and `.coverage` are not listed), then `git commit` with a Conventional Commits message (`feat(notifications): ...`). If a pre-commit hook rewrites a file, run `git add -A` and commit again; never `--no-verify`. An optional branch per task (`phase-1/notifications`), as rules.md suggests.
+
+**Checked (no git):** `.git` exists at the repo root; `.gitignore` lists `.env`, `.venv/`, `.coverage` and the tool caches; the pre-commit config runs pre-commit-hooks v6.0.0 and ruff v0.17.6.
+
+**Scan:** no manual changes (16:18 IST). **Commands run:** `find`, `ls`, `cat`, `grep`, `sed`, a python edit of this file. No git commands. No other files changed.
+
+### 2026-11-26 — Task 1.6 follow-up: IST timestamps, JSON depth limit, architecture.md; model explained
+
+**Asked:** Explain the `Notification` model field by field, and `Status`, `Kind`, `Priority` and `TRANSITIONS` (how and when they are used and change). Answers to the three new questions: Q1 (item 20) "IST ma", Q2 (item 21) "yes", Q3 (item 22) "yes".
+
+**Interpretation of Q1 (stated to the user):** all API timestamps in IST. The templates API already returned `+05:30`, so the notification API was switched from UTC back to IST, and a filter time without an offset is now read as IST.
+
+**Created**
+- [apps/core/parsers.py](../apps/core/parsers.py): `SafeJSONParser`, `MAX_JSON_DEPTH = 32`.
+- Tests: [tests/unit/test_parsers.py](../tests/unit/test_parsers.py), [tests/unit/test_core_serializers.py](../tests/unit/test_core_serializers.py), [tests/api/test_json_limits.py](../tests/api/test_json_limits.py) (both JSON endpoints × depths 33, 16,000, 100,000; plus a context at exactly 32 levels is accepted).
+
+**Modified**
+- [apps/core/serializers.py](../apps/core/serializers.py): rewritten from UTC to IST (`api_time_zone()`, `APIDateTimeField`, `APIModelSerializer`).
+- [apps/notifications/serializers.py](../apps/notifications/serializers.py), [apps/email_templates/serializers.py](../apps/email_templates/serializers.py): use `APIModelSerializer` (the templates output is unchanged, `+05:30`).
+- [apps/notifications/filters.py](../apps/notifications/filters.py): a time without an offset is read in `api_time_zone()`; `UTCDateTimeFilter` renamed `APIDateTimeFilter`.
+- [config/settings/base.py](../config/settings/base.py): `DEFAULT_PARSER_CLASSES` is `apps.core.parsers.SafeJSONParser`.
+- Tests: [test_notification_api.py](../tests/api/test_notification_api.py) (`test_timestamps_are_ist`, `test_a_time_without_an_offset_is_read_as_ist`, new `test_a_time_with_an_offset_is_respected`); [test_template_api.py](../tests/api/test_template_api.py) (new `test_timestamps_are_ist`).
+- [architecture.md](architecture.md): §7 `Notification` table and indexes (item 21), §10 conventions (IST; 32-level limit) and the example response, §12.1 tree, decision D16, the "Last updated" date.
+
+**Probe (a temporary test file, deleted afterwards):** through `POST /api/v1/notifications/`, nesting depths of 500 to 10,000 returned 202 and the detail returned 200; 16,000 and 100,000 returned 500. In a shell, 16,000 levels parsed but `json.dumps` raised `RecursionError`; deeper bodies broke `json.loads`. So catching the parser error alone would not have been enough.
+
+**TDD:** the tests were written first. The unit modules failed at import (`No module named 'apps.core.parsers'`; `cannot import name 'APIDateTimeField'`). The API run gave 8 failed, for the expected reasons: depth 33 got "Invalid input." from the serializer; depth 100,000 got 500; notifications returned `...10:00:00Z`; the naive filter time was read as UTC. After implementing, those 106 tests passed.
+
+**Checks:** full suite **500 passed** (twice); **coverage 100%** (739 statements, 110 branches); per layer: unit 340, api 106, security 52, integration 2. `ruff check`: "All checks passed!"; `ruff format`: "93 files already formatted". `makemigrations --check`: "No changes detected". `manage.py check`: development, test and production all report "no issues".
+
+**Scan:** no manual changes (14:45 IST).
+
+**Commands run:** pytest (including the probe, coverage and per-layer runs), ruff, `manage.py check`/`makemigrations --check`/`shell`, `sed`/python edits. No git commands.
+
+### 2026-11-26 — Phase 1 task 1.6: notifications (`apps/notifications`)
+
+**Asked:**
+- 12:27 (Q&A): explain task 1.6 and ask its pending questions. Only the scan field was updated then. Another session had written this file at 12:26 (commit commands for 1.1–1.5); its note was kept.
+- Then the user answered "(a)" to Q1–Q4 (§4 items 11, 12, 13, 15) and "yes add the django-filter package" (item 8).
+
+**Installed:** django-filter 26.2. It is the latest release, supports Django 6.0 and Python 3.14, and its only dependency is Django.
+
+**Created**
+- `apps/notifications/`: [enums.py](../apps/notifications/enums.py), [services.py](../apps/notifications/services.py), [serializers.py](../apps/notifications/serializers.py), [filters.py](../apps/notifications/filters.py), [views.py](../apps/notifications/views.py), [migrations/0001_create_notification.py](../apps/notifications/migrations/0001_create_notification.py)
+- [apps/core/serializers.py](../apps/core/serializers.py)
+- Tests:
+  - [tests/unit/test_state_machine.py](../tests/unit/test_state_machine.py): its own copy of the architecture §6 table; all 64 pairs; the 15 allowed and 49 forbidden transitions run against PostgreSQL;
+  - [test_notification_services.py](../tests/unit/test_notification_services.py), [test_notification_admin.py](../tests/unit/test_notification_admin.py);
+  - [tests/api/test_notification_api.py](../tests/api/test_notification_api.py);
+  - [tests/integration/test_notification_transitions.py](../tests/integration/test_notification_transitions.py): 8 threads claim one row; exactly one wins.
+
+**Modified**
+- [apps/notifications/models.py](../apps/notifications/models.py), [admin.py](../apps/notifications/admin.py), [urls.py](../apps/notifications/urls.py): the stubs replaced.
+- [requirements/base.txt](../requirements/base.txt); [config/settings/base.py](../config/settings/base.py) (`django_filters`, `DEFAULT_FILTER_BACKENDS`).
+- [tests/conftest.py](../tests/conftest.py): `order_receipt_template`, `notification_payload`. [tests/factories.py](../tests/factories.py): `NotificationFactory`; the docstring now says `NotificationAttempt` is Phase 4. [tests/security/test_api_permissions.py](../tests/security/test_api_permissions.py): 4 notification tests.
+- [phases.md](phases.md): 1.6 ticked; the 1.2 fixture line and the Phase 1 status updated.
+
+**TDD**
+- Tests were written first. The first run failed at collection for the expected reason: `ImportError: cannot import name 'Notification' from 'apps.notifications.models'`.
+- The first run of the new tests after implementing gave 243 passed and 3 failed. The cause was a test-fixture bug: the "plain" templates kept the factory's default `html_body` with `{{ name }}`. The fixtures were fixed.
+- **Mutation checks** (the files were backed up in the scratchpad and restored; restoration confirmed):
+  - NUL check disabled: the NUL tests got `500`, from `DataError: unsupported Unicode escape sequence`.
+  - `transition()` rewritten as read-then-write: the concurrency test failed in 3 of 3 runs. Restored: passed 3 of 3.
+- Final: **479 passed** (twice), **coverage 100%** (709 statements, 100 branches). Per layer: unit 328, api 97, security 52, integration 2.
+
+**Checks**
+- ruff: `format` reformatted 4 new files, then "89 files already formatted"; `check`: "All checks passed!" (DJ001 accepts the nullable unique `provider_message_id`).
+- `makemigrations --check`: "No changes detected" (development and test settings). `manage.py check`: development, test and production all report "no issues".
+- The new migration was regenerated once, before it was ever applied, to give `Kind.OTP` the label "OTP" instead of "Otp".
+
+**Found (now §4 items 20–22):** the templates API returns `+05:30` timestamps; a proposed architecture.md wording update; deeply nested JSON makes DRF's parser raise `RecursionError` (a 500).
+
+**Not done:** the dev database was not migrated, and nothing is sent yet (task 1.7).
+
+**Scan:** no manual changes at the start; only `.ruff_cache` files (a tool cache) were newer than this file.
+
+**Commands run:** pip install/freeze, `docker ps`, `makemigrations` (twice, after deleting this request's own unapplied migration), pytest (many runs, including coverage, per-layer and mutation runs), ruff, `manage.py check`/`makemigrations --check`, `manage.py shell` checks (timestamp format; nested-JSON parsing), python edits of phases.md and this file. No git commands.
 
 ### 2026-11-26 — Phase 1 task 1.5: email templates (`apps/email_templates`)
 

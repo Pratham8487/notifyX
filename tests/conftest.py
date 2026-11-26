@@ -1,7 +1,7 @@
 """Shared pytest setup: layer markers, Redis isolation and common fixtures.
 
-Fixtures that need later models are added with their tasks: notification_payload (1.6) and
-fake_provider (1.7). The Celery pytest plugin arrives in Phase 2.
+Fixtures that need later models are added with their tasks: fake_provider (1.7). The Celery
+pytest plugin arrives in Phase 2.
 
 Name clash: `api_client` is DRF's test client; NotifyX's APIClient model is `client_app`.
 """
@@ -13,6 +13,7 @@ from django.conf import settings
 from rest_framework.test import APIClient
 
 from apps.clients.services import create_client
+from tests.factories import EmailTemplateFactory
 from tests.helpers import flush_test_redis, layer_of
 
 LAYERS = frozenset({"unit", "api", "integration", "security", "reliability", "e2e"})
@@ -77,3 +78,26 @@ def auth_client(api_client, client_app):
     """DRF test client authenticated as client_app."""
     api_client.credentials(HTTP_AUTHORIZATION=f"Api-Key {client_app.raw_key}")
     return api_client
+
+
+@pytest.fixture
+def order_receipt_template(client_app):
+    """Version 1 of client_app's `order_receipt` template (testing-strategy.md §6)."""
+    return EmailTemplateFactory(
+        api_client=client_app,
+        name="order_receipt",
+        subject="Your order {{ order_id }}",
+        html_body="<p>Hi {{ customer_name }}, you paid {{ amount }}.</p>",
+        text_body="Hi {{ customer_name }}, you paid {{ amount }}.",
+    )
+
+
+@pytest.fixture
+def notification_payload():
+    """A valid POST /api/v1/notifications/ body for order_receipt_template."""
+    return {
+        "recipient": "user@example.com",
+        "template": "order_receipt",
+        "priority": "normal",
+        "context": {"customer_name": "John", "order_id": "ORD-1001", "amount": 2500},
+    }
