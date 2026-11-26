@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<p><strong>Copy these keys now.</strong> Each key is shown only this once; NotifyX stores just a hash.
+The previous keys have already stopped working.</p>
+<table>
+  <thead>
+    <tr><th>Client</th><th>New API key</th></tr>
+  </thead>
+  <tbody>
+    {% for client, raw_key in rotated %}
+    <tr><td>{{ client.name }}</td><td><code>{{ raw_key }}</code></td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p><a href="{{ changelist_url }}">Back to API clients</a></p>
+{% endblock %}

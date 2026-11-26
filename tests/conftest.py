@@ -1,8 +1,9 @@
 """Shared pytest setup: layer markers, Redis isolation and common fixtures.
 
-Fixtures that need later models are added with their tasks:
-client_app, other_client_app and auth_client (1.4), notification_payload (1.6) and
+Fixtures that need later models are added with their tasks: notification_payload (1.6) and
 fake_provider (1.7). The Celery pytest plugin arrives in Phase 2.
+
+Name clash: `api_client` is DRF's test client; NotifyX's APIClient model is `client_app`.
 """
 
 import os
@@ -11,6 +12,7 @@ import pytest
 from django.conf import settings
 from rest_framework.test import APIClient
 
+from apps.clients.services import create_client
 from tests.helpers import flush_test_redis, layer_of
 
 LAYERS = frozenset({"unit", "api", "integration", "security", "reliability", "e2e"})
@@ -50,3 +52,28 @@ def clean_test_redis(request):
 def api_client():
     """Unauthenticated DRF test client (not NotifyX's APIClient model)."""
     return APIClient()
+
+
+def _client_with_raw_key(name: str):
+    client, raw_key = create_client(name)
+    client.raw_key = raw_key  # available only in tests; NotifyX stores just the hash
+    return client
+
+
+@pytest.fixture
+def client_app(db):
+    """A registered client application (tenant), with `.raw_key` for tests."""
+    return _client_with_raw_key("test-shop")
+
+
+@pytest.fixture
+def other_client_app(db):
+    """A second tenant, for isolation tests."""
+    return _client_with_raw_key("other-shop")
+
+
+@pytest.fixture
+def auth_client(api_client, client_app):
+    """DRF test client authenticated as client_app."""
+    api_client.credentials(HTTP_AUTHORIZATION=f"Api-Key {client_app.raw_key}")
+    return api_client

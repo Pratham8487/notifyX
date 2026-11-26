@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "rest_framework",
     # Custom applications
     "apps.core",
+    "apps.clients",
     "apps.notifications",
 ]
 
@@ -91,8 +92,10 @@ WSGI_APPLICATION = "config.wsgi.application"
 # DJANGO REST FRAMEWORK
 # ============================================================
 
-# JSON only (architecture.md §10). API-key authentication is added in task 1.4.
+# JSON only (architecture.md §10). Every endpoint requires an API key by default.
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.clients.authentication.ApiKeyAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultCursorPagination",
     "PAGE_SIZE": 50,

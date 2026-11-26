@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-11-20 |
-| **Last repository scan** | 2026-11-20 13:02 IST (start of task 1.3; no changes found) |
+| **Last repository scan** | 2026-11-25 17:52 IST (Q&A: explained the task 1.4 files with examples; no changes found) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1 (restructure), 1.2 (test foundation) and 1.3 (core building blocks) ✅ done; next is task 1.4 (API clients) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1–1.4 ✅ done (restructure, test foundation, core building blocks, API clients); next is task 1.5 (email templates) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides abstract models, the error envelope, request IDs, cursor pagination, `ClientScopedViewSet` and `validate_recipient()`. No concrete models or endpoints yet |
-| Tests | 87 passing, all in `tests/unit/`; coverage of `apps/` is 100% (141 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model (first migration), API-key authentication (now the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. No public endpoints yet |
+| Tests | 134 passing (unit, plus 12 in `tests/api/`); coverage of `apps/` is 100% (285 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit tasks 1.1–1.3 (the user's own git). **Decide Redis for API tests before task 1.4** (§4 item 10). Go-ahead for task 1.4 |
+| Waiting on the user | Commit tasks 1.1–1.4 (the user's own git). Optional demo: `python manage.py migrate` and `create_api_client demo` on the dev database. For task 1.5: approve Jinja2 (§4 item 8), confirm the `email_templates` label (item 3), and decide on two `architecture.md` wording fixes (item 19) |
 
 ## 2. Repository snapshot
 
@@ -62,6 +62,14 @@ notifyX/                              # repository root (contains .git)
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
+│   ├── clients/                      # task 1.4; label clients
+│   │   ├── models.py                 # APIClient (name unique, key_prefix idx, key_hash, from_email "", is_active, last_used_at)
+│   │   ├── services.py               # generate_api_key, hash_api_key, create_client, get_client_for_key, rotate_key, deactivate, touch_last_used
+│   │   ├── authentication.py         # ApiKeyAuthentication ("Authorization: Api-Key nx_<8hex>_<43>")
+│   │   ├── admin.py                  # no add/delete; deactivate + rotate actions (keys shown once, no-store)
+│   │   ├── templates/admin/clients/apiclient/rotated_keys.html
+│   │   ├── management/commands/create_api_client.py
+│   │   └── migrations/0001_create_apiclient.py
 │   ├── core/                         # task 1.3; label core; no tables
 │   │   ├── apps.py · models.py (UUIDModel, TimeStampedModel)
 │   │   ├── exceptions.py             # NotifyXError, NotFound, TemplateError, ServiceUnavailable, InvalidTransition, exception_handler
@@ -78,9 +86,10 @@ notifyX/                              # repository root (contains .git)
 │   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client
 │   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
 │   ├── factories.py                  # stub; factories come with their models
-│   ├── testapp/                      # test-only app (Record model; no migrations), installed only by test settings
-│   ├── unit/                         # test_helpers, test_test_environment, test_validators, test_exceptions, test_middleware, test_core_models, test_pagination, test_viewsets
-│   └── api/ · integration/ · security/ · reliability/ · e2e/   # __init__.py only
+│   ├── testapp/                      # test-only app (Record model, /whoami/ view + urls; no migrations), installed only by test settings
+│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services, create_api_client command, client admin
+│   ├── api/test_authentication.py    # first API-layer tests (Redis guard active)
+│   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6
 └── .env                              # created by the user from .env.example (gitignored; never read)
 ```
@@ -102,7 +111,7 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 
 **Local environment (checked 2026-11-20):**
 - A native PostgreSQL 18 Windows service (`postgresql-x64-18`) listens on port 5432. Compose `postgres` also publishes on 5432 (`POSTGRES_PORT`), so only one of them can run at a time.
-- Docker 29.8.0 and Compose v5.5.1 are installed; the daemon was not running on the earlier check. The compose file was validated with `docker compose config --quiet` only. No containers were started.
+- Docker 29.8.0 and Compose v5.5.1 are installed. **2026-11-25:** the assistant started Docker Desktop (user choice (a)) and ran `docker compose up -d redis`. `notifyx-redis-1` (`redis:7.4`, volume `notifyx_redis_data`) is healthy on port 6379 and answers `PONG`. The postgres and mailpit containers have not been started.
 - **Smart App Control is on (enforce mode).** It blocks:
   - the `psycopg-binary` DLL ("An Application Control policy has blocked this file"), so `import psycopg` fails in `.venv`;
   - every `.exe` launcher that pip generates for console scripts, such as `pre-commit.exe`, `django-admin.exe` and pre-commit-hooks' `check-toml.exe` (exit 126).
@@ -150,6 +159,13 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-20 | `validate_recipient()` returns the normalized address. It rejects CR/LF first, then length > 254, then spaces, then Django's format check. It strips whitespace, lowercases only the domain and never logs the address. This is based on the user's own proposal, with the review fixes they approved | apps/core/validators.py |
 | 2026-11-20 | DRF is JSON only (renderer and parser), with `PAGE_SIZE` 50. Default DRF authentication stays until `ApiKeyAuthentication` arrives in 1.4 | config/settings/base.py |
 | 2026-11-20 | A test-only app (`tests/testapp`, `Record` model, no migrations) is installed only in test settings, to test the abstract models, pagination and `ClientScopedViewSet` against real PostgreSQL. `makemigrations --check` stays clean under both settings | tests/testapp, config/settings/test.py |
+| 2026-11-25 | Redis for API tests: option (a), Redis in Docker via compose (resolves §4 item 10) | docker-compose.yml |
+| 2026-11-25 | API key format `nx_<prefix>_<secret>`: `prefix = secrets.token_hex(4)` (8 hex characters, stored in `key_prefix`, indexed, not unique; lookup compares every candidate), `secret = secrets.token_urlsafe(32)` (43 characters). `key_hash` is the SHA-256 hex of the whole key, compared with `hmac.compare_digest`. Malformed keys are rejected by regex before any query | apps/clients/services.py |
+| 2026-11-25 | `ApiKeyAuthentication` returns `(client, client)`: `request.user` and `request.auth` are both the `APIClient`, which has `is_authenticated = True`. It is the DRF default, with `IsAuthenticated`. No header or another scheme makes the request anonymous (401 via the permission). A malformed, unknown or inactive key gets 401 with the single message "Invalid API key."; the key is never echoed | apps/clients/authentication.py, base.py |
+| 2026-11-25 | `from_email` is stored as `""` when unset, not NULL (Django convention; ruff DJ001). It is normalized and validated with `validate_recipient()` | apps/clients/models.py, services.py |
+| 2026-11-25 | `last_used_at` is set by a conditional UPDATE using the database clock, at most once per client per minute | services.touch_last_used |
+| 2026-11-25 | Admin: no add (use the command) and no delete (deactivate instead); the key hash is hidden. The rotate action shows the new keys on one page with `Cache-Control: no-store`, never via the messages framework (cookie/session) | apps/clients/admin.py |
+| 2026-11-25 | Authentication is tested through the real stack with the test-only `/whoami/` view (`@pytest.mark.urls("tests.testapp.urls")`) until the real endpoints exist | tests/api/test_authentication.py |
 
 ## 4. Open questions and pending confirmations
 
@@ -182,8 +198,14 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
     **Update 12:14:** option (a) applied; PG 18 `bin` is saved in the user `Path`. It takes effect only in newly started processes.
     **Update 12:27:** replaced in practice by the `.venv` `.pth` fix (§2), which needs no `PATH` or restart. The user asked about Docker. It would avoid the problem, but Django in Docker is Phase 6 scope; proposed to keep it native for now.
 17. ~~`.env` still contains `DJANGO_ENV`.~~ Obsolete: the user deleted the old `.env` and will create a new one from `.env.example`.
+19. **Proposed `architecture.md` wording fixes (from task 1.4; editing that doc is ask-first):**
+    - §7 `key_prefix` says "first 8 chars of the key". It is the 8 hex characters after `nx_`, because the first 8 characters would always start with `nx_`.
+    - §7 `from_email` says "email, nullable". It is stored as an empty string when unset.
+
+    Waiting for the user's OK to edit the doc.
 18. `documentation/testing-strategy.md` was reformatted by `ruff format .` before `documentation/` was excluded. Only long lines in Python code samples were wrapped (e.g. §5.1 `conftest.py`, §5.2 Redis guard); the meaning is unchanged. The user can review it with their own `git diff`.
 10. Redis during Phase 1: the test settings put the cache on Redis db 11 and include a flush guard, although nothing in Phase 1 uses the cache. Either start Docker Desktop, which Mailpit needs for acceptance criterion 2 anyway, or use `LocMemCache` until Phase 3.
+    **Resolved 2026-11-25: option (a).** Docker Desktop and the compose `redis` container are running; the API tests pass with the guard active.
     **Update 2026-11-20 (task 1.2):** implemented as documented. Probed with a temporary `tests/api/` test (deleted afterwards): with Redis down, every api/integration/security/reliability test errors with `redis.exceptions.TimeoutError: Timeout connecting to server`, from the guard. **Decide before task 1.4's first API test:**
     - (a) start Docker Desktop and run `docker compose up -d redis` (proposed; Mailpit needs Docker anyway);
     - (b) LocMemCache, and disable the guard until Redis is needed.
@@ -199,13 +221,57 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits tasks 1.1–1.3 with their own git: `git add -A`, then `git commit`.
-2. Before task 1.4: decide §4 item 10 (Redis for API tests; 1.4 has the first `tests/api/` tests). Get the go-ahead on §4 items 3, 8 (runtime packages: Jinja2, drf-spectacular, django-filter), 11–13 and 15.
-4. Then tasks 1.4 (clients, with `client_app`/`auth_client` fixtures), 1.5 (templates), 1.6 (notifications, `notification_payload`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
+1. The user commits tasks 1.1–1.4 with their own git: `git add -A`, then `git commit`.
+2. Before task 1.5: approve Jinja2 3.1.6 (§4 item 8), confirm the `email_templates` label (item 3), and answer item 19 (architecture wording). Later: drf-spectacular and django-filter (1.6/1.8), and items 11–13 and 15 (1.6).
+3. Then tasks 1.5 (templates), 1.6 (notifications, `notification_payload`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-25 — Phase 1 task 1.4: API clients (`apps/clients`); Redis in Docker
+
+**Asked:**
+- On 2026-11-20 the user answered "a" to the Redis question. The assistant's first attempt to check Docker was interrupted: the user sent "stop", and the permission request was closed.
+- On 2026-11-25 the user said "continue": resume with Redis via Docker, then task 1.4.
+
+**Environment**
+- The Docker daemon was not running. The assistant launched Docker Desktop (ready after about 5 s, server 29.8.0) and ran `docker compose up -d redis`.
+- `notifyx-redis-1` (`redis:7.4`) is healthy and answers `PONG`. The `.env` file was not read; compose read it itself, and no values were printed.
+
+**Created**
+- `apps/clients/`: [apps.py](../apps/clients/apps.py), [models.py](../apps/clients/models.py), [services.py](../apps/clients/services.py), [authentication.py](../apps/clients/authentication.py), [admin.py](../apps/clients/admin.py), [rotated_keys.html](../apps/clients/templates/admin/clients/apiclient/rotated_keys.html), [create_api_client.py](../apps/clients/management/commands/create_api_client.py), [migrations/0001_create_apiclient.py](../apps/clients/migrations/0001_create_apiclient.py)
+- `tests/testapp/` `views.py` (`WhoAmIView`) and `urls.py`
+- Tests: [tests/unit/test_client_services.py](../tests/unit/test_client_services.py), [test_create_api_client_command.py](../tests/unit/test_create_api_client_command.py), [test_client_admin.py](../tests/unit/test_client_admin.py), [tests/api/test_authentication.py](../tests/api/test_authentication.py)
+
+**Modified**
+- [tests/conftest.py](../tests/conftest.py): the `client_app`, `other_client_app` and `auth_client` fixtures.
+- [tests/factories.py](../tests/factories.py): `ClientAppFactory`, built through `create_client`, with `.raw_key`.
+- [config/settings/base.py](../config/settings/base.py): `apps.clients` installed; `DEFAULT_AUTHENTICATION_CLASSES` is `ApiKeyAuthentication`; `DEFAULT_PERMISSION_CLASSES` is `IsAuthenticated`.
+- [phases.md](phases.md): 1.4 ticked; the deferred 1.2 fixture line updated; the Phase 1 status updated.
+
+**TDD**
+- Tests were written first. The first run failed for the expected reason: `conftest.py` raised `ModuleNotFoundError: No module named 'apps.clients'`.
+- After implementing, **133 passed**. Coverage showed `authentication.py` lines 31–32 (non-ASCII header) untested, so a test case was added. Result: **134 passed, coverage 100%** (285 statements, 46 branches).
+
+**Checks**
+- `ruff check .`: passed. `ruff format`: 2 files reformatted (`admin.py`, `create_api_client.py`), then "62 files already formatted".
+- `manage.py check`: development, test and production all report "no issues".
+- `makemigrations --check`: "No changes detected" under development and under test settings.
+- `pytest -m api`: 11 passed with the Redis guard active (12 after the added case).
+
+**Not done:** the dev database was not migrated, and no real client was created. That is left to the user as an optional demo.
+
+**Open:** §4 item 19 (architecture wording) is proposed, not edited.
+
+**Scan:** no manual changes (17:32 IST). The "changed on disk" notices for `admin.py` and `create_api_client.py` were this request's own `ruff format`.
+
+**Commands run:**
+- `docker version`/`info`/`compose up -d redis`/`exec redis-cli ping`/`ps`, and launching Docker Desktop;
+- `makemigrations clients --name create_apiclient`;
+- pytest (several runs, including coverage), ruff, `manage.py check`/`makemigrations --check`.
+
+No git commands.
 
 ### 2026-11-20 — Phase 1 task 1.3: core building blocks (`apps/core`)
 
