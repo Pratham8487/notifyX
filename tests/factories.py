@@ -1,13 +1,14 @@
 """factory-boy factories (testing-strategy.md §6).
 
-Each factory is added with its model: EmailTemplateFactory (1.5), NotificationFactory and
-NotificationAttemptFactory (1.6), then OutboxEvent and ProviderEvent factories in their phases.
+Each factory is added with its model: NotificationFactory and NotificationAttemptFactory
+(1.6), then OutboxEvent and ProviderEvent factories in their phases.
 """
 
 import factory
 
 from apps.clients.models import APIClient as ClientApp
 from apps.clients.services import create_client
+from apps.email_templates.models import EmailTemplate
 
 
 class ClientAppFactory(factory.django.DjangoModelFactory):
@@ -26,3 +27,17 @@ class ClientAppFactory(factory.django.DjangoModelFactory):
         client, raw_key = create_client(**kwargs)
         client.raw_key = raw_key
         return client
+
+
+class EmailTemplateFactory(factory.django.DjangoModelFactory):
+    """One template version. Pass `version=` to build several versions of one name."""
+
+    class Meta:
+        model = EmailTemplate
+
+    api_client = factory.SubFactory(ClientAppFactory)
+    name = factory.Sequence(lambda n: f"template_{n}")
+    version = 1
+    subject = "Hello {{ name }}"
+    html_body = "<p>Hello {{ name }}</p>"
+    text_body = "Hello {{ name }}"

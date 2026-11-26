@@ -9,6 +9,7 @@ errors, IdempotencyConflict) are added in their phases.
 import logging
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from rest_framework import exceptions as drf_exceptions
 from rest_framework.response import Response
@@ -88,6 +89,12 @@ def exception_handler(exc: Exception, context: dict) -> Response:
     if isinstance(exc, NotifyXError):
         status, code, message, details = exc.http_status, exc.code, exc.message, exc.details
         headers = {}
+    elif isinstance(exc, DjangoValidationError):
+        # Services validate with Django's ValidationError (framework-independent).
+        status, code, message, headers = 400, "validation_error", "Invalid input.", {}
+        details = (
+            exc.message_dict if hasattr(exc, "error_dict") else {"non_field_errors": exc.messages}
+        )
     else:
         response = drf_exception_handler(exc, context)  # handles APIException and Http404
         if response is None:

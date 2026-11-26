@@ -11,7 +11,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 
 | Phase | Theme | Week | Testing focus | Status |
 |---|---|---|---|---|
-| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.4 done; two 1.2 fixtures come with 1.6–1.7) |
+| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.5 done; two 1.2 fixtures come with 1.6–1.7) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | Unit + integration | ⬜ Not started |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | Unit + API + security | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | Integration + failure injection | ⬜ Not started |
@@ -75,9 +75,9 @@ A phase is done only when **all** of these hold:
 - [x] `create_api_client` management command (prints the key once); admin with deactivate and rotate actions.
 
 **1.5 Email templates** — `apps/email_templates`
-- [ ] `EmailTemplate` model (versioned, immutable rows, `nulls_distinct=False` unique constraint).
-- [ ] `rendering.py`: Jinja2 `SandboxedEnvironment`, HTML autoescape, `StrictUndefined`; `validate_template()` and `render_email()`.
-- [ ] `POST /api/v1/templates/`, `GET` list/detail, `PUT` creates a new version.
+- [x] `EmailTemplate` model (versioned, immutable rows, `nulls_distinct=False` unique constraint).
+- [x] `rendering.py`: Jinja2 `SandboxedEnvironment` (the stricter `ImmutableSandboxedEnvironment` subclass), HTML autoescape, `StrictUndefined`; `validate_template()` and `render_email()`.
+- [x] `POST /api/v1/templates/`, `GET` list/detail, `PUT` creates a new version.
 
 **1.6 Notifications** — `apps/notifications`
 - [ ] `Notification` model with status, kind, priority, timestamps, indexes (architecture §7).

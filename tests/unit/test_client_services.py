@@ -54,7 +54,8 @@ def test_create_client_stores_only_the_hash():
     stored = ClientApp.objects.get(pk=client.pk)
     assert stored.key_hash == hash_api_key(raw_key)
     assert len(stored.key_hash) == 64
-    assert raw_key.split("_")[2] not in stored.key_hash  # the secret itself is never stored
+    # The whole secret (it may itself contain "_", hence maxsplit) is never stored.
+    assert raw_key.split("_", 2)[2] not in stored.key_hash
     assert stored.key_prefix == raw_key.split("_")[1]
     assert stored.is_active is True
     assert stored.from_email == ""

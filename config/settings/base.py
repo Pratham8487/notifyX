@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     # Custom applications
     "apps.core",
     "apps.clients",
+    "apps.email_templates",
     "apps.notifications",
 ]
 

@@ -322,9 +322,9 @@ All tables have `created_at` / `updated_at`. Public IDs are UUIDs; `OutboxEvent`
 |---|---|---|
 | `id` | UUID | PK |
 | `name` | varchar(100) | Unique |
-| `key_prefix` | char(8) | First 8 chars of the key; indexed lookup |
+| `key_prefix` | char(8) | The 8 hex characters after `nx_` in the key (`nx_<prefix>_<secret>`); indexed lookup, not unique |
 | `key_hash` | char(64) | SHA-256 of the full key (keys are 256-bit random, so a fast hash is appropriate) |
-| `from_email` | email, nullable | Verified sender identity; falls back to `DEFAULT_FROM_EMAIL` |
+| `from_email` | email, blank (`""` when unset, not NULL) | Verified sender identity; empty falls back to `DEFAULT_FROM_EMAIL` |
 | `is_active` | bool | Inactive → `401` |
 | `last_used_at` | timestamptz, nullable | Updated at most once per minute |
 

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
-| **Last updated** | 2026-11-20 |
-| **Last repository scan** | 2026-11-25 17:52 IST (Q&A: explained the task 1.4 files with examples; no changes found) |
+| **Last updated** | 2026-11-26 |
+| **Last repository scan** | 2026-11-26 12:27 IST (Q&A: explained task 1.6 and asked §4 items 11–13 and 15 again, plus django-filter (item 8). django-filter 26.2 is still the latest release; it supports Django 6.0 and Python 3.14 and depends only on Django. No changes found.) · 12:26 IST, from another session: gave the user commit commands for tasks 1.1–1.5; no git run by the assistant; no changes found |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1–1.4 ✅ done (restructure, test foundation, core building blocks, API clients); next is task 1.5 (email templates) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1–1.5 ✅ done (restructure, test foundation, core building blocks, API clients, email templates); next is task 1.6 (notifications) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model (first migration), API-key authentication (now the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. No public endpoints yet |
-| Tests | 134 passing (unit, plus 12 in `tests/api/`); coverage of `apps/` is 100% (285 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and the first public endpoints: `/api/v1/templates/` |
+| Tests | 237 passing (unit 156, api 32, security 48, integration 1); coverage of `apps/` is 100% (473 statements). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit tasks 1.1–1.4 (the user's own git). Optional demo: `python manage.py migrate` and `create_api_client demo` on the dev database. For task 1.5: approve Jinja2 (§4 item 8), confirm the `email_templates` label (item 3), and decide on two `architecture.md` wording fixes (item 19) |
+| Waiting on the user | Commit tasks 1.1–1.5 (the user's own git). For task 1.6: approve django-filter (§4 item 8) and answer items 11–13 and 15 |
 
 ## 2. Repository snapshot
 
@@ -47,12 +47,12 @@ notifyX/                              # repository root (contains .git)
 │   ├── testing-strategy.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
 │   ├── __init__.py
-│   ├── urls.py                       # admin/, api/v1/notifications/; handler404/handler500 → apps.core.views
+│   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/); handler404/handler500
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
@@ -62,6 +62,12 @@ notifyX/                              # repository root (contains .git)
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
+│   ├── email_templates/              # task 1.5; label email_templates (D11)
+│   │   ├── models.py                 # EmailTemplate (+ EmailTemplateQuerySet.latest_active); unique (api_client, name, version) nulls_distinct=False; body + version>=1 checks
+│   │   ├── rendering.py              # ImmutableSandboxedEnvironment x2 (HTML autoescape / text), StrictUndefined; validate_template, render_email, RenderedEmail
+│   │   ├── services.py               # create_template, create_version (row lock, then max+1), resolve
+│   │   ├── serializers.py · views.py (EmailTemplateViewSet) · urls.py (SimpleRouter) · admin.py (view-only)
+│   │   └── migrations/0001_create_emailtemplate.py
 │   ├── clients/                      # task 1.4; label clients
 │   │   ├── models.py                 # APIClient (name unique, key_prefix idx, key_hash, from_email "", is_active, last_used_at)
 │   │   ├── services.py               # generate_api_key, hash_api_key, create_client, get_client_for_key, rotate_key, deactivate, touch_last_used
@@ -87,8 +93,10 @@ notifyX/                              # repository root (contains .git)
 │   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
 │   ├── factories.py                  # stub; factories come with their models
 │   ├── testapp/                      # test-only app (Record model, /whoami/ view + urls; no migrations), installed only by test settings
-│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services, create_api_client command, client admin
-│   ├── api/test_authentication.py    # first API-layer tests (Redis guard active)
+│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services, template admin
+│   ├── api/                          # test_authentication.py, test_template_api.py (Redis guard active)
+│   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s)
+│   ├── integration/                  # test_template_versions.py (concurrent PUTs, transaction=True)
 │   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6
 └── .env                              # created by the user from .env.example (gitignored; never read)
@@ -111,7 +119,7 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 
 **Local environment (checked 2026-11-20):**
 - A native PostgreSQL 18 Windows service (`postgresql-x64-18`) listens on port 5432. Compose `postgres` also publishes on 5432 (`POSTGRES_PORT`), so only one of them can run at a time.
-- Docker 29.8.0 and Compose v5.5.1 are installed. **2026-11-25:** the assistant started Docker Desktop (user choice (a)) and ran `docker compose up -d redis`. `notifyx-redis-1` (`redis:7.4`, volume `notifyx_redis_data`) is healthy on port 6379 and answers `PONG`. The postgres and mailpit containers have not been started.
+- Docker 29.8.0 and Compose v5.5.1 are installed. **2026-11-25:** the assistant started Docker Desktop (user choice (a)) and ran `docker compose up -d redis`. `notifyx-redis-1` (`redis:7.4`, volume `notifyx_redis_data`) is healthy on port 6379 and answers `PONG`. The postgres and mailpit containers have not been started. Docker Desktop does not start by itself: on 2026-11-26 it was launched again, and Redis came back up on its own (`restart: unless-stopped`). MarkupSafe's C speedups load fine under Smart App Control.
 - **Smart App Control is on (enforce mode).** It blocks:
   - the `psycopg-binary` DLL ("An Application Control policy has blocked this file"), so `import psycopg` fails in `.venv`;
   - every `.exe` launcher that pip generates for console scripts, such as `pre-commit.exe`, `django-admin.exe` and pre-commit-hooks' `check-toml.exe` (exit 126).
@@ -166,6 +174,16 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-25 | `last_used_at` is set by a conditional UPDATE using the database clock, at most once per client per minute | services.touch_last_used |
 | 2026-11-25 | Admin: no add (use the command) and no delete (deactivate instead); the key hash is hidden. The rotate action shows the new keys on one page with `Cache-Control: no-store`, never via the messages framework (cookie/session) | apps/clients/admin.py |
 | 2026-11-25 | Authentication is tested through the real stack with the test-only `/whoami/` view (`@pytest.mark.urls("tests.testapp.urls")`) until the real endpoints exist | tests/api/test_authentication.py |
+| 2026-11-26 | Approved: Jinja2 3.1.6 (with MarkupSafe 3.0.4) in `base.txt`; app label `email_templates` (D11); the two architecture.md §7 wording fixes (`key_prefix`, `from_email`) | requirements/base.txt, architecture.md |
+| 2026-11-26 | Rendering uses `ImmutableSandboxedEnvironment` (a stricter `SandboxedEnvironment` that also blocks mutating methods) with `StrictUndefined`. Two environments: HTML autoescaped; subject and text not. No loader, so `include`/`extends` can't read files | apps/email_templates/rendering.py |
+| 2026-11-26 | Error shapes. Syntax errors: `400 template_error`, message "Syntax error in <field> on line N: ...", details `{"field", "line"}`. Undefined variable: "Template variable 'x' is undefined.", details `{"context": ["Missing variable: x"]}` (as in architecture §10). Sandbox violations and runtime errors also become `template_error` | rendering.py |
+| 2026-11-26 | The rendered subject must be a single line (CR/LF from context → `template_error`), against header injection. The source subject is also one line, at most 998 characters (RFC 5322) | rendering.py, serializers.py |
+| 2026-11-26 | Bodies are at most 256 KB of UTF-8 each; at least one body is required (serializer, service and a DB check constraint); `version >= 1` is a DB check | serializers.py, models.py |
+| 2026-11-26 | Versioning: POST creates v1; a duplicate name gives 400 `validation_error` on `name`. PUT is a full new version (n+1, `201`). PATCH and DELETE are 405. GET list and detail show the latest active version (`latest_active()`, a NOT EXISTS subquery), cursor-paginated newest first. `create_version` locks the existing rows and only then reads `MAX(version)`, so concurrent PUTs get distinct numbers (tested; the test fails 2 of 3 runs without the lock) | services.py, views.py |
+| 2026-11-26 | `EmailTemplate.api_client` is a nullable FK with `on_delete=PROTECT` (NULL = system template, Phase 3). Rows are immutable by convention (services only insert); the admin is view-only | models.py, admin.py |
+| 2026-11-26 | The core exception handler maps Django `ValidationError` (raised by services) to `400 validation_error`, using `message_dict`, or `non_field_errors` for a plain message | apps/core/exceptions.py |
+| 2026-11-26 | Known gap: the Jinja2 sandbox doesn't cap CPU time (e.g. nested loops); Celery task time limits come in Phase 2. Rendered output size is not capped | rendering.py docstring |
+| 2026-11-26 | **New apps are created with `startapp`** (the user chose option b), then fixed to project conventions. The steps: `mkdir apps\<name>` and `python manage.py startapp <name> apps\<name>`. Then in `apps.py` set `name="apps.<name>"` and `label`. Delete `tests.py` (tests live in `tests/`). Remove the placeholder imports and comments in `models.py`/`admin.py`/`views.py` (ruff F401), and run `ruff format` | next apps: providers (1.7), otp (Phase 3), analytics (Phase 5) |
 
 ## 4. Open questions and pending confirmations
 
@@ -173,7 +191,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 
 1. ~~Restructure the scaffold to the target layout (architecture.md §12.2) as Phase 1 task 1.1.~~ Approved and done 2026-11-20.
 2. ~~`requirements.txt` changes: remove `channels`, pin `psycopg` and `python-decouple`, split into `base` / `development` / `production`.~~ Approved and done 2026-11-20.
-3. App label `email_templates` instead of the overview's `templates` (D11).
+3. ~~App label `email_templates` instead of the overview's `templates` (D11).~~ Confirmed by the user 2026-11-26.
 4. OTP protection design: HMAC hash for verification plus a Fernet-encrypted delivery copy in Redis; broker messages carry IDs only (D6).
 5. Additions beyond the overview: `DeadLetter` model (D8), `Idempotency-Key` header (FR-2.3), SES `notification_id` tag (D12).
 6. Whether to add testing notes to `NotifyX_Project_Overview.md`. It was left untouched because rules.md treats it as read-only.
@@ -182,7 +200,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 **Raised 2026-11-20 in the Phase 1 notification plan, awaiting the user:**
 
 8. Dependencies for Phase 1 (ask-first, rules §2.3). Versions from the dry run:
-   - **Runtime:** Jinja2 3.1.6, drf-spectacular 0.30.0, django-filter 26.2. *Still pending.*
+   - **Runtime:** Jinja2 3.1.6 approved and installed 2026-11-26 (with MarkupSafe 3.0.4). drf-spectacular 0.30.0 (1.8) and django-filter 26.2 (1.6) *still pending*.
    - **Dev:** all approved and installed 2026-11-20 (ruff and pre-commit for 1.1; pytest, pytest-django, pytest-cov, pytest-mock and factory-boy for 1.2).
    - **Pins and removals:** approved and done 2026-11-20.
 9. ~~Local PostgreSQL port.~~ Decided 2026-11-20: compose publishes on 5432 (see §3).
@@ -202,7 +220,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
     - §7 `key_prefix` says "first 8 chars of the key". It is the 8 hex characters after `nx_`, because the first 8 characters would always start with `nx_`.
     - §7 `from_email` says "email, nullable". It is stored as an empty string when unset.
 
-    Waiting for the user's OK to edit the doc.
+    **Approved and edited 2026-11-26** (architecture.md §7).
 18. `documentation/testing-strategy.md` was reformatted by `ruff format .` before `documentation/` was excluded. Only long lines in Python code samples were wrapped (e.g. §5.1 `conftest.py`, §5.2 Redis guard); the meaning is unchanged. The user can review it with their own `git diff`.
 10. Redis during Phase 1: the test settings put the cache on Redis db 11 and include a flush guard, although nothing in Phase 1 uses the cache. Either start Docker Desktop, which Mailpit needs for acceptance criterion 2 anyway, or use `LocMemCache` until Phase 3.
     **Resolved 2026-11-25: option (a).** Docker Desktop and the compose `redis` container are running; the API tests pass with the guard active.
@@ -221,13 +239,52 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits tasks 1.1–1.4 with their own git: `git add -A`, then `git commit`.
-2. Before task 1.5: approve Jinja2 3.1.6 (§4 item 8), confirm the `email_templates` label (item 3), and answer item 19 (architecture wording). Later: drf-spectacular and django-filter (1.6/1.8), and items 11–13 and 15 (1.6).
-3. Then tasks 1.5 (templates), 1.6 (notifications, `notification_payload`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
+1. The user commits tasks 1.1–1.5 with their own git: `git add -A`, then `git commit`.
+2. Before task 1.6: approve django-filter 26.2 (§4 item 8) and answer items 11–13 and 15 (Notification fields, sync send path, `on_delete=PROTECT`, list filters / no `context` echo). drf-spectacular is for 1.8.
+3. Then tasks 1.6 (notifications, `notification_payload`, `order_receipt_template` fixture, cross-tenant tests in `security/test_api_permissions.py`), 1.7 (providers, `fake_provider`, sync `deliver()`) and 1.8 (OpenAPI).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-11-26 — Phase 1 task 1.5: email templates (`apps/email_templates`)
+
+**Asked:** The user approved Jinja2 3.1.6, the `email_templates` label, and the two architecture.md wording fixes, then (per the previous turn) task 1.5. On 2026-11-25 there was also a Q&A request: an explanation, with examples, of every task 1.4 file. No changes; only the scan time was updated.
+
+**Environment:** Docker Desktop was stopped again. The assistant relaunched it, and `notifyx-redis-1` came back healthy by itself. `pip install Jinja2==3.1.6` brought MarkupSafe 3.0.4; its C speedups load fine.
+
+**Created**
+- `apps/email_templates/`: [apps.py](../apps/email_templates/apps.py), [models.py](../apps/email_templates/models.py), [rendering.py](../apps/email_templates/rendering.py), [services.py](../apps/email_templates/services.py), [serializers.py](../apps/email_templates/serializers.py), [views.py](../apps/email_templates/views.py), [urls.py](../apps/email_templates/urls.py), [admin.py](../apps/email_templates/admin.py), [migrations/0001_create_emailtemplate.py](../apps/email_templates/migrations/0001_create_emailtemplate.py)
+- Tests: [tests/unit/test_email_renderer.py](../tests/unit/test_email_renderer.py), [test_template_services.py](../tests/unit/test_template_services.py), [test_template_admin.py](../tests/unit/test_template_admin.py), [tests/api/test_template_api.py](../tests/api/test_template_api.py), [tests/security/test_template_sandbox.py](../tests/security/test_template_sandbox.py) (11 escape payloads × 3 fields), [tests/security/test_api_permissions.py](../tests/security/test_api_permissions.py), [tests/integration/test_template_versions.py](../tests/integration/test_template_versions.py)
+
+**Modified**
+- [requirements/base.txt](../requirements/base.txt): Jinja2, MarkupSafe.
+- [architecture.md](architecture.md) §7: the `key_prefix` and `from_email` wording (approved item 19).
+- [apps/core/exceptions.py](../apps/core/exceptions.py): Django `ValidationError` mapped to `400 validation_error`.
+- [config/settings/base.py](../config/settings/base.py): `apps.email_templates` installed.
+- [config/urls.py](../config/urls.py): `api/v1/` now includes the template router.
+- [tests/factories.py](../tests/factories.py): `EmailTemplateFactory`.
+- [tests/unit/test_exceptions.py](../tests/unit/test_exceptions.py): two tests for the Django `ValidationError` mapping.
+- [phases.md](phases.md): 1.5 ticked; the Phase 1 status updated.
+
+**Fixed a flaky task 1.4 test:** `test_create_client_stores_only_the_hash` used `raw_key.split("_")[2]`. The URL-safe secret can contain `_`, so it sometimes compared only a short fragment, which could occur inside the hex hash by chance. It now uses `split("_", 2)`, and passed 30 of 30 repeated runs.
+
+**TDD**
+- Tests were written first. The first run failed on collection for the expected reason: 7 modules raised `ModuleNotFoundError: apps.email_templates`.
+- The first green run gave 235 passed. Coverage then showed 3 untested lines: the syntax-error-at-render branch and the concurrent-duplicate-create branch. Tests were added for both.
+- Final: **237 passed** (twice in a row), **coverage 100%** (473 statements, 72 branches).
+- **Mutation check of the concurrency test:** without `select_for_update` it failed in 2 of 3 runs with `IntegrityError` (duplicate version 2). With the lock it passed 5 of 5.
+
+**Checks**
+- ruff: `format` reformatted 3 files. `check --fix` removed one quoted annotation (UP037; Python 3.14 has lazy annotations). Then "All checks passed!" and "78 files already formatted".
+- `manage.py check`: development, test and production all report "no issues". `makemigrations --check`: "No changes detected" under development and under test settings.
+- Per layer: unit 154, api 32, security 48, integration 1 (before the two added unit tests).
+
+**Not covered yet:** acceptance criterion 3 at the API level (undefined variable gives 400 at notification create) arrives with 1.6; the renderer already enforces it.
+
+**Scan:** no manual changes (11:04 IST). The "changed on disk" notices during this request came from this request's own `ruff format`/`--fix` and the `sed`/python edits of phases.md and memory.md.
+
+**Commands run:** pip install/freeze, launching Docker Desktop, `docker info`/`compose up -d redis`/`inspect`, `makemigrations email_templates --name create_emailtemplate`, pytest (many runs, including coverage and repeat runs), ruff, `manage.py check`/`makemigrations --check`, `sed`/python for doc edits. No git commands.
 
 ### 2026-11-25 — Phase 1 task 1.4: API clients (`apps/clients`); Redis in Docker
 

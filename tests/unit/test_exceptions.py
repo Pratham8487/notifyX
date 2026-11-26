@@ -4,6 +4,7 @@ import json
 import logging
 
 import pytest
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from rest_framework import exceptions as drf
 from rest_framework.authentication import BaseAuthentication
@@ -105,6 +106,20 @@ def test_server_side_errors_hide_their_message_and_details(caplog):
 
 
 # --- DRF and Django exceptions -----------------------------------------------------------
+
+
+def test_django_validation_errors_from_services_are_400_validation_error():
+    response = call_view_raising(DjangoValidationError({"name": ["Already exists."]}))
+    assert response.status_code == 400
+    assert response.data == envelope(
+        "validation_error", "Invalid input.", {"name": ["Already exists."]}
+    )
+
+
+def test_django_validation_errors_without_a_field_go_under_non_field_errors():
+    response = call_view_raising(DjangoValidationError("Needs a body."))
+    assert response.status_code == 400
+    assert response.data["error"]["details"] == {"non_field_errors": ["Needs a body."]}
 
 
 def test_field_validation_errors_go_into_details():
