@@ -1,15 +1,18 @@
-"""Notifications: create one, and change its status (architecture.md §5.1, §6; PRD FR-2).
+"""Notifications: create, send, and change status (architecture.md §5.1, §6; PRD FR-2).
 
-Every status change goes through transition() (rules.md golden rule 5). Sending arrives in
-task 1.7 (deliver()).
+Every status change goes through transition() (rules.md golden rule 5). In Phase 1 the API
+sends synchronously with send_now(); from Phase 2 deliver() runs as the Celery task body.
 """
 
 import logging
+import time
 from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import F
 from django.db.models.functions import Now
 
 from apps.clients.models import APIClient
@@ -19,6 +22,8 @@ from apps.email_templates import services as template_services
 from apps.email_templates.rendering import render_email
 from apps.notifications.enums import TRANSITIONS, Kind, Priority, Status
 from apps.notifications.models import Notification
+from apps.providers.base import EmailMessage, ProviderError
+from apps.providers.registry import get_provider
 
 logger = logging.getLogger(__name__)
 
@@ -122,3 +127,90 @@ def transition(
         updates[stamp] = Now()
     changed = Notification.objects.filter(pk=notification_id, status__in=sources).update(**updates)
     return changed == 1
+
+
+def send_now(notification_id: UUID | str) -> None:
+    """Phase 1 only: queue a PENDING notification and deliver it within the request.
+
+    Stands in for the outbox publish of Phase 2, which moves PENDING -> QUEUED and hands
+    deliver() to a Celery worker. Side effects: one conditional UPDATE, then all of
+    deliver()'s. A notification that is not PENDING is left alone.
+    """
+    if transition(notification_id, Status.QUEUED, allowed_from=[Status.PENDING]):
+        deliver(notification_id)
+
+
+def deliver(notification_id: UUID | str) -> None:
+    """Render and send one QUEUED notification, then mark it SENT or FAILED.
+
+    Idempotent (rules.md golden rule 6): it first claims the row, QUEUED -> PROCESSING with
+    attempt_count + 1. A row that isn't QUEUED (already handled, or unknown) is left alone.
+
+    Side effects: conditional UPDATEs on the row, never inside a transaction (rules.md §5);
+    one provider.send(), a network call for SMTP; logs with IDs, the provider and the error
+    code only. In Phase 1 every failure is final and stored as last_error_code: a provider
+    error keeps its code, a template that no longer renders is "template_error", anything
+    else is "unhandled_error" (logged with its traceback). Phase 4 retries transient errors.
+    A failed send never raises; database errors do.
+    """
+    claimed = transition(
+        notification_id,
+        Status.PROCESSING,
+        allowed_from=[Status.QUEUED],
+        attempt_count=F("attempt_count") + 1,
+    )
+    if not claimed:
+        logger.info("delivery_skipped", extra={"notification_id": str(notification_id)})
+        return
+
+    log = {"notification_id": str(notification_id), "provider": settings.EMAIL_PROVIDER}
+    try:
+        provider = get_provider()
+        message = _build_message(notification_id)
+        started = time.monotonic()
+        result = provider.send(message)
+        duration_ms = round((time.monotonic() - started) * 1000)
+    except (TemplateError, ProviderError) as exc:
+        _record_failure(notification_id, exc.code, log)
+    except Exception:  # a bug: fail the row rather than leave it PROCESSING (rules.md §7.3)
+        _record_failure(notification_id, "unhandled_error", log, exc_info=True)
+    else:
+        _record_result(
+            notification_id,
+            Status.SENT,
+            log,
+            provider_message_id=result.provider_message_id,
+            last_error_code="",
+        )
+        logger.info("email_sent", extra={**log, "duration_ms": duration_ms})
+
+
+def _build_message(notification_id: UUID | str) -> EmailMessage:
+    """Render the notification's pinned template version. Raises TemplateError."""
+    notification = Notification.objects.select_related("api_client", "template").get(
+        pk=notification_id
+    )
+    rendered = render_email(notification.template, notification.context)
+    return EmailMessage(
+        notification_id=str(notification.id),
+        to=notification.recipient,
+        from_email=notification.api_client.from_email or settings.DEFAULT_FROM_EMAIL,
+        subject=rendered.subject,
+        html=rendered.html,
+        text=rendered.text,
+    )
+
+
+def _record_failure(
+    notification_id: UUID | str, code: str, log: dict[str, str], *, exc_info: bool = False
+) -> None:
+    _record_result(notification_id, Status.FAILED, log, last_error_code=code)
+    logger.error("email_send_failed", extra={**log, "error_code": code}, exc_info=exc_info)
+
+
+def _record_result(
+    notification_id: UUID | str, to: Status, log: dict[str, str], **fields: Any
+) -> None:
+    """PROCESSING -> `to`. If something else moved the row meanwhile, leave it and warn."""
+    if not transition(notification_id, to, allowed_from=[Status.PROCESSING], **fields):
+        logger.warning("delivery_result_not_recorded", extra={**log, "target_status": to})

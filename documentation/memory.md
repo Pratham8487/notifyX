@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
-| **Last updated** | 2026-11-26 |
-| **Last repository scan** | 2026-11-26 16:18 IST (git and pip commands given to the user; no manual changes) |
+| **Last updated** | 2026-12-04 |
+| **Last repository scan** | 2026-12-04 16:59 IST (acceptance criterion 2 demonstrated by the user; no manual file changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -17,12 +17,12 @@
 | Item | State |
 |---|---|
 | Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1–1.6 ✅ done (restructure, test foundation, core building blocks, API clients, email templates, notifications); next is task 1.7 (providers and basic sending) |
+| Active phase | Phase 1, Core notification service. Tasks 1.1–1.7 ✅ done (restructure, test foundation, core building blocks, API clients, email templates, notifications, providers and sending); next is task 1.8 (drf-spectacular API docs; the dependency still needs approval) |
 | Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()` and `/api/v1/notifications/` (POST 202, GET list with filters, GET detail). Nothing is sent yet (1.7) |
-| Tests | 500 passing (unit 340, api 106, security 52, integration 2); coverage of `apps/` is 100% (739 statements, 110 branches). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `send_now()`/`deliver()` and `/api/v1/notifications/` (POST sends synchronously and answers 202 with `SENT`/`FAILED`, GET list with filters, GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider`, `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()` |
+| Tests | 603 passing (unit 438, api 109, security 54, integration 2); coverage of `apps/` is 100% (930 statements, 146 branches). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Commit task 1.6 and its follow-up (and 1.1–1.5 if not yet committed), with the user's own git. Nothing else is open for 1.6 |
+| Waiting on the user | Item 29 (which parts of their other project's `email_service.py` they still want). Commit task 1.7 with their own git. Approve drf-spectacular for 1.8 |
 
 ## 2. Repository snapshot
 
@@ -86,23 +86,31 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── serializers.py            # api_time_zone(), APIDateTimeField, APIModelSerializer (API timestamps in IST, +05:30)
 │   │   ├── parsers.py                # SafeJSONParser: DRF JSONParser + 32-level nesting limit (deep JSON was a 500)
 │   │   └── views.py                  # not_found / server_error (JSON envelope)
+│   ├── providers/                    # task 1.7 (startapp); name apps.providers, label providers; no models yet
+│   │   ├── base.py                   # EmailMessage (repr hides PII), SendResult, EmailProvider protocol, ProviderError → Transient/Permanent (.code)
+│   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; no fault injection yet (Phase 4)
+│   │   ├── console.py                # ConsoleProvider: writes the MIME email to stdout (not logging)
+│   │   ├── smtp.py                   # SMTPProvider (EmailMultiAlternatives + get_connection), build_email, new_message_id, classify_smtp_error
+│   │   ├── registry.py               # get_provider(): one instance per name; unknown or ses → ImproperlyConfigured
+│   │   ├── models.py · admin.py · views.py   # one-line placeholders (ProviderEvent and the webhook come in Phase 5)
+│   │   └── migrations/__init__.py
 │   └── notifications/                # task 1.6; name apps.notifications, label notifications
 │       ├── enums.py                  # Status (8), Kind, Priority; TRANSITIONS table; can_transition()
 │       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs)
-│       ├── services.py               # create_notification(), transition() (conditional UPDATE, DB-clock timestamps)
+│       ├── services.py               # create_notification(), transition(), send_now() (Phase 1 only), deliver()
 │       ├── serializers.py            # create input (32 KB / no-NUL context), 202 shape, detail/list shape (no context)
 │       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = UTC
-│       ├── views.py (NotificationViewSet) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only)
+│       ├── views.py (NotificationViewSet; POST calls send_now()) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only)
 │       └── migrations/0001_create_notification.py
 ├── tests/
 │   ├── __init__.py
-│   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client, client fixtures, order_receipt_template, notification_payload
-│   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis
+│   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client, client fixtures, order_receipt_template, fake_provider, notification_payload
+│   ├── helpers.py                    # layer_of, assert_test_redis_db, flush_test_redis, make_email_message
 │   ├── factories.py                  # ClientAppFactory, EmailTemplateFactory, NotificationFactory
 │   ├── testapp/                      # test-only app (Record model, /whoami/ view + urls; no migrations), installed only by test settings
-│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services/admin, state machine, notification services/admin, parsers, core serializers
+│   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services/admin, state machine, notification services/admin, parsers, core serializers; 1.7: provider base/fake/console/smtp/registry, deliver, production settings (subprocess)
 │   ├── api/                          # test_authentication.py, test_template_api.py, test_notification_api.py, test_json_limits.py (Redis guard active)
-│   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s: templates and notifications)
+│   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s: templates and notifications), test_delivery_privacy.py
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6
@@ -140,7 +148,7 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 - **System Python** (`C:\Program Files\Python314`) also has global packages: Django 6.0.1, DRF 3.17.1, celery 5.6.3 and python-decouple 3.8, but no psycopg. Always activate `.venv`:
   - PowerShell: `.venv\Scripts\Activate.ps1`;
   - Command Prompt: `.venv\Scripts\activate.bat`.
-- Redis is not running, and Mailpit is not available.
+- **2026-12-04:** Docker Desktop running; `notifyx-redis-1` healthy; `notifyx-mailpit-1` started by the assistant (`docker compose up -d mailpit`, inbox http://localhost:8025). The compose postgres container is still not used (native PG 18 on 5432).
 
 ## 3. Key decisions
 
@@ -202,6 +210,8 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-26 | architecture.md §7 wording approved (item 21) and edited: the five indexes as built, the `api_client` FK without its own index, the check constraints, `last_error_code` stored `""` and returned `null`, and the columns arriving in Phases 3/4/5. Also §10 (IST, depth limit, example), §12.1 tree (`parsers.py`, `serializers.py`) and D16 | architecture.md |
 | 2026-11-26 | Filters: `recipient` is normalized like on create (domain lowercased); `created_after` is inclusive, `created_before` exclusive; a time without an offset is read as UTC. An invalid value gives `400 validation_error` naming the parameter. `DjangoFilterBackend` is the global `DEFAULT_FILTER_BACKENDS`, and is active only where a viewset sets `filterset_class` | filters.py, base.py |
 | 2026-11-26 | Indexes: `(api_client, -created_at)`, `(api_client, status, -created_at)`, `(api_client, kind, -created_at)`, `(api_client, recipient, -created_at)` (one per list filter, rules §5) and `(status, processing_started_at)`. The `api_client` FK has `db_index=False`, because every composite index starts with it. DB check constraints on `status`, `kind` and `priority`. The admin is view-only. `notification_created` is logged at INFO with IDs and the template name/version, never the recipient or context (stdlib logging until structlog) | models.py, admin.py, services.py |
+| 2026-12-04 | **Task 1.7 decisions approved** (user: "6 questions na haa answer che", items 23–28): POST stays `202` with the real status after the send; a transient error ends `FAILED` in Phase 1 (retries in Phase 4); `ConsoleProvider` writes to stdout and `production.py` refuses `console`/`fake`; new setting `SMTP_TIMEOUT_SECONDS` (10) in `.env.example` and architecture.md §13; `SMTPProvider` uses Django's `EmailMultiAlternatives` + `get_connection()`; one system SMTP account in `.env` (`SMTP_*` names), per-client SMTP only as a later feature | §4 items 23–28, task 1.7 |
+| 2026-12-04 | **Task 1.7 implementation details.** `deliver()` claims `QUEUED → PROCESSING` with `attempt_count + 1` (False → `delivery_skipped`, no-op), renders the pinned version, sends outside any transaction, then `SENT` (`provider_message_id`, `last_error_code` cleared) or `FAILED`. Failure codes: the provider's code, `template_error`, or `unhandled_error` (logged with traceback; also a misconfigured `EMAIL_PROVIDER`). If the row moved during the send, the result isn't written (`delivery_result_not_recorded` WARNING). Logs: `email_sent` (INFO, `duration_ms`), `email_send_failed` (ERROR); IDs, provider and code only. SMTP codes: 4xx and network errors are Transient (`smtp_connection_error`, `smtp_timeout`, `smtp_temporary_error`, `smtp_recipient_deferred`, `smtp_sender_deferred`); 5xx and setup errors are Permanent (`smtp_rejected`, `smtp_recipient_refused`, `smtp_sender_refused`, `smtp_auth_failed`, `smtp_not_supported`, `smtp_error`). Server reply text never enters the error. `SMTPProvider` opens and closes the connection itself: a failed QUIT after acceptance is a WARNING (`smtp_close_failed`), not a failed send. Our own `Message-ID` (sender's domain) is the `provider_message_id`. Production refuses any `EMAIL_PROVIDER` other than `smtp`/`ses`. Test settings pin SMTP to `localhost:1025` with no credentials and `DEFAULT_FROM_EMAIL=no-reply@notifyx.test` | apps/providers, apps/notifications/services.py, config/settings |
 
 ## 4. Open questions and pending confirmations
 
@@ -257,19 +267,162 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 21. ~~**Proposed `architecture.md` §7 wording (ask-first):** list the five `Notification` indexes as built; `last_error_code` is stored as `""` and returned as `null`; mark `otp_challenge_id`/`expires_at`, `idempotency_key`/`request_fingerprint` and `delivered_at` as arriving in Phases 3, 4 and 5.~~ Approved ("yes") and edited 2026-11-26.
 22. ~~**Deeply nested JSON gives 500 (pre-existing; every JSON POST endpoint).** A 200 KB body nested 100,000 levels makes DRF's `JSONParser` raise `RecursionError`, which is not a parse error, so the handler answers `500 internal_error`. Verified at the parser level, not through an endpoint. Proposed fix: a JSON parser in `apps/core` that turns `RecursionError` into `400 validation_error`, with a test.~~ Approved ("yes") and fixed 2026-11-26 with a 32-level limit (see §3).
 
+**Raised 2026-12-04 during task 1.7, awaiting the user:**
+
+29. **"For email sending use this type of the functions"** (mid-task message, with the other project's `email_service.py` pasted again). Already done the same way: `SMTPProvider` builds the email with Django's `EmailMultiAlternatives` and sends it through `get_connection()` (item 27). Not adopted, because they clash with the rules or the approved plan, unless the user asks for a specific one: the in-process thread queue (jobs lost on restart; Celery in Phase 2), an `EmailLog` that stores the body (OTP plaintext in Phase 3), dict returns instead of exceptions, `str(e)` and recipients in logs and the DB, Django file templates per language, and `ALWAYS_CC_EMAILS` (NotifyX sends to one recipient; cc/bcc would be a PRD change). Possible later, if wanted: SMTP connection reuse across a batch (fits the Phase 2 worker), cc/bcc, per-language template versions.
+
+**Raised 2026-11-26 while explaining task 1.7. All six answered "haa" (the proposals) on 2026-12-04; see §3:**
+
+23. **POST after the synchronous send.** Keep `202` and the same shape `{id, status, kind, created_at}`, with `status` showing the real result (`SENT` or `FAILED`), read again after `deliver()`. A failed send still answers 202, because the notification was accepted and stored; the reason is in `last_error_code` on GET. Proposed.
+24. **Transient provider errors in Phase 1.** There are no retries until Phase 4, so a transient error (connection refused, timeout, SMTP 4xx) ends `FAILED` with its error code (e.g. `smtp_connection_error`). Phase 4 changes it to `PROCESSING → QUEUED` plus a retry. Proposed.
+25. **ConsoleProvider and production.** `ConsoleProvider` writes the whole email to stdout (dev only), not through logging, because rules §8 forbids logging bodies. `production.py` refuses `EMAIL_PROVIDER=console` or `fake` with `ImproperlyConfigured`. Security-adjacent, so ask-first. Proposed.
+26. **New setting `SMTP_TIMEOUT_SECONDS`** (default 10, rules §7.4): add to `.env.example` and architecture.md §13 (editing architecture.md is ask-first). Proposed.
+27. **SMTPProvider internals:** build it on Django's mail classes (`EmailMultiAlternatives` + `get_connection(host=..., port=..., username=..., password=..., use_tls=..., timeout=...)`, as in the user's other project) instead of raw `smtplib`. The Transient/Permanent mapping sits on top; the exceptions are the same `smtplib` ones. Proposed (changes the earlier stdlib plan).
+28. **Whose SMTP account sends the mail.** (a) One SMTP account for the whole system, in `.env` (`SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USE_TLS=True`, `SMTP_USER`, `SMTP_PASSWORD`, `DEFAULT_FROM_EMAIL`): already covered by the 1.7 plan, only the names differ from Django's `EMAIL_*`. (b) Each API client stores its own SMTP host/user/password in the database ("bring your own SMTP"): a PRD/architecture change, security-sensitive (passwords encrypted at rest, never returned or logged), no delivery/bounce webhooks for SMTP clients (Phase 5 is SES-based), Gmail needs an App Password and rewrites `From` to the account. Proposed: (a) now; (b) only as a separate, later feature if wanted.
+
 The user asked (2026-11-20) for an explanation of the notification model and an implementation plan, and will approve before implementation starts.
 
 **Product open questions:** see [prd.md §13](prd.md#13-open-questions) (third queue, retention, cloud target, suppression list, List-Unsubscribe).
 
 ## 5. Next steps
 
-1. The user commits task 1.6 and its follow-up (and 1.1–1.5 if not yet committed) with their own git: `git add -A`, then `git commit`.
-2. Task 1.7: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12).
-3. Then 1.8 (drf-spectacular; dependency approval still pending).
+1. The user answers item 29 and commits task 1.7 with their own git.
+2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
+3. Then 1.8 (drf-spectacular; dependency approval still pending), then the Phase 1 acceptance run (criteria 1–5), then Phase 2.
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-04 — Phase 1 acceptance criterion 2 demonstrated (Mailpit)
+
+**Asked:** the user pasted their demo run, then asked "have aagad su karvanu che?".
+
+**Result (run by the user in cmd.exe, dev settings, native PostgreSQL 18, client `demo1`):**
+- `POST /api/v1/templates/` `welcome` → 201, version 1.
+- `POST /api/v1/notifications/` → `202 {"status": "SENT"}`.
+- `GET` detail → `SENT`, `attempt_count` 1, `last_error_code` null, `provider_message_id` `…@notifyx.local`. Timestamps are ordered: created 16:58:06.999, queued 07.039, processing 07.042, sent 08.560 IST.
+- Checked by the assistant through the Mailpit API: "Hi Asha" from `no-reply@notifyx.local` to `test@example.com`, with a Message-ID equal to `provider_message_id`. **Acceptance criterion 2 is met.** Criteria 3–5 are covered by tests (`test_template_api.py`/`test_email_renderer.py`, `security/test_api_permissions.py`, `security/test_template_sandbox.py`). Criterion 1 ran against the native PostgreSQL rather than the compose container.
+- The user's first GET used the literal `<id>`; cmd treats `<` as input redirection ("The system cannot find the file specified"). The placeholder in the assistant's instructions caused it.
+- Send time in that request was about 1.5 s (processing → sent). Measured here: `socket.getfqdn()` 0.11 s on its first call, an SMTP send to Mailpit 0.29 s the first time and 0.10 s after that. The cause of the 1.5 s in runserver wasn't determined; from Phase 2 the send runs in a worker, not in the request.
+
+**Commands run:** `find`, `date`, `curl` to the Mailpit API, a `socket.getfqdn()` timing, and two timed `SMTPProvider` sends to Mailpit under the test settings (`timing check 1/2`, to `demo@example.com`). No git commands. Only this file changed.
+
+### 2026-12-04 — Acceptance demo: "JSON parse error" and "Invalid API key" in cmd.exe
+
+**Asked:** "Check": the user's demo output. `create_api_client demo` worked; `POST /api/v1/templates/` gave `400 validation_error` "JSON parse error"; `POST /api/v1/notifications/` gave `401 authentication_failed`.
+
+**Manual change (reported by the user, not a file):** the user ran `migrate` and `create_api_client demo` on the development database, so the dev DB is now migrated (the 2026-11-20 note said it wasn't). The key itself is not recorded here.
+
+**Findings:**
+- The prompt was cmd.exe, but the commands given were written for Git Bash. cmd doesn't treat `'...'` as quotes, so the inner `"` were stripped and the server received `'{name:welcome,...}'`. Verified with a scratchpad `.bat` that prints what a program receives: single quotes → `'{name:welcome,subject:Hi {{ name }},...}'`; escaped double quotes (`"{\"name\":\"welcome\",...}"`) → valid JSON.
+- The 401 was the literal placeholder `KEY` in the second command.
+- Both errors came back as the proper envelope; nothing is wrong in the code.
+
+**Given to the user:** cmd versions of the commands, with `set KEY=...` and `%KEY%` so the key is pasted only once.
+
+**Commands run:** `find`, `date`, and `cmd.exe` running a scratchpad `.bat` (python printing its argv). No requests to the user's server, no database changes, no git commands. Only this file changed.
+
+### 2026-12-04 — Phase 1 task 1.7: providers and basic sending (`apps/providers`)
+
+**Asked:** "start karo" (task 1.7; decisions 23–28 approved). Mid-task: "For email sending use this type of the functions", with the other project's `email_service.py` (item 29).
+
+**Created:**
+- `apps/providers/` with `python manage.py startapp providers apps\providers`, then fixed to the conventions (`apps.py` name and label, `tests.py` deleted, placeholders replaced): [base.py](../apps/providers/base.py), [fake.py](../apps/providers/fake.py), [console.py](../apps/providers/console.py), [smtp.py](../apps/providers/smtp.py), [registry.py](../apps/providers/registry.py). `models.py`, `admin.py` and `views.py` are one-line Phase 5 placeholders.
+- Tests: [test_provider_base.py](../tests/unit/test_provider_base.py), [test_fake_provider.py](../tests/unit/test_fake_provider.py), [test_provider_registry.py](../tests/unit/test_provider_registry.py), [test_console_provider.py](../tests/unit/test_console_provider.py), [test_smtp_provider.py](../tests/unit/test_smtp_provider.py) (`smtplib.SMTP` mocked with autospec; 18 failure cases), [test_production_settings.py](../tests/unit/test_production_settings.py) (subprocess import), [test_deliver.py](../tests/unit/test_deliver.py), [test_delivery_privacy.py](../tests/security/test_delivery_privacy.py).
+
+**Modified:**
+- [apps/notifications/services.py](../apps/notifications/services.py): `send_now()`, `deliver()` and helpers.
+- [apps/notifications/views.py](../apps/notifications/views.py): POST calls `send_now()` and returns the refreshed status.
+- [config/settings/base.py](../config/settings/base.py): `apps.providers`, `EMAIL_PROVIDER`, `DEFAULT_FROM_EMAIL`, `SMTP_*`, `SMTP_TIMEOUT_SECONDS`. [test.py](../config/settings/test.py): pinned SMTP values. [production.py](../config/settings/production.py): provider guard.
+- [tests/conftest.py](../tests/conftest.py): `fake_provider` fixture. [tests/helpers.py](../tests/helpers.py): `make_email_message()`. [test_notification_api.py](../tests/api/test_notification_api.py): POST and detail now expect `SENT` (a behavior change, decision 23), plus three new tests. [test_test_environment.py](../tests/unit/test_test_environment.py): SMTP holds no real account.
+- [.env.example](../.env.example): email section. [architecture.md](architecture.md) §13: `SMTP_TIMEOUT_SECONDS` and the production provider rule (approved item 26). [phases.md](phases.md): 1.7 and the 1.2 fixture item ticked; Phase 1 status.
+
+**Decisions:** see §3 (2026-12-04, implementation details). Found while reading Django 6.0's SMTP backend: its `close()` raises if QUIT fails, even after the server accepted the email, so `SMTPProvider` closes the connection itself.
+
+**Commands and results:**
+- TDD: the provider tests failed first (`ModuleNotFoundError: apps.providers.base`), then 71 passed. Two test bugs fixed on the way (the multipart container in `walk()`; `create_version` takes `name=`). Production guard: a mutation run with the check disabled gave 2 failures; the file was then restored.
+- The `deliver` tests failed first (`ImportError: cannot import name 'deliver'`), then 26 passed. API tests: 4 failed before the view change, then 69 passed.
+- `ruff format .` (3 files reformatted) and `ruff check .`: all checks passed; `ruff format --check .`: 111 files already formatted.
+- `python -m pytest --cov=apps`: **603 passed**, coverage **100%** (930 statements, 146 branches). By layer: unit 438, api 109, security 54, integration 2.
+- `makemigrations --check --dry-run` (development and test settings): no changes. `manage.py check`: no issues.
+- Real SMTP check: `docker compose up -d mailpit`, then `SMTPProvider().send()` under the test settings (pinned to localhost:1025). The Mailpit API shows the message to `demo@example.com`; its Message-ID equals the returned `provider_message_id`.
+
+**Not done:** the full acceptance demo through the API (criterion 2: migrate the dev DB, `create_api_client`, create a template, POST, see it in Mailpit, GET `SENT`) is left to the user; the assistant didn't migrate the dev DB or create a key. Item 29 awaits the user.
+
+**Scan:** no manual changes at the start (15:54 IST). No git commands.
+
+### 2026-12-04 — Task 1.7 decisions approved; why a providers app; what fake, console and smtp do
+
+**Asked:** "6 questions na haa answer che" (yes to §4 items 23–28), then: why create a new app, and what are the fake, console and smtp providers for?
+
+**Decisions:** items 23–28 approved as proposed (recorded in §3).
+
+**Answer:** the providers app keeps "talk to the email server" apart from "notification state" (rules §4: providers never touch the database), and Phase 5 adds the `ProviderEvent` model and the SES webhook there, which need an app. The three providers are the same idea as Django's own `EMAIL_BACKEND` (`smtp`, `console`, `locmem`): `smtp` really sends (Mailpit in dev, Gmail or another server via `.env`); `console` prints the email in the terminal when Docker/Mailpit is off; `fake` sends nothing and counts sends per notification, so tests never reach a real inbox and can assert "sent once" or "failed".
+
+**Scan:** no manual changes. Docker Desktop is running again; `notifyx-redis-1` is healthy.
+
+**Commands run:** `find`, `date`, `docker ps`, `grep`, `sed`, and a python edit of this file. No git commands. Only this file changed.
+
+### 2026-11-26 — Send like another project's email service? SMTP details from the user? (Q&A)
+
+**Asked:** Can NotifyX send the way the user's other project does (an `email_service.py` pasted into chat: Django `EmailMessage` + `get_connection()`, an `EmailLog` row, an in-process thread pool)? And can the user provide the SMTP account to send from (`EMAIL_HOST=smtp.gmail.com`, port 587, TLS, user, password, `DEFAULT_FROM_EMAIL`)?
+
+**Answer (no decision yet):**
+- The send core of that file (Django `EmailMessage` + `get_connection()`) fits inside `SMTPProvider.send()`; proposed as item 27.
+- The rest doesn't fit NotifyX's rules: `is_sent` instead of the state machine; an in-memory thread queue that loses jobs on restart (NotifyX uses Celery + outbox, Phase 2/4); one catch for every SMTP error, so no retry decision; no message id; the rendered body is stored (an OTP would be plaintext in the DB, golden rule 4); `str(e)` errors and recipients go to the DB, logs and the caller; Django file templates instead of the Jinja2 sandbox for client templates (D7); `except Exception: pass`.
+- SMTP details: a single system account in `.env` already works with the 1.7 plan (Gmail included, with an App Password). A per-client SMTP account is a bigger product change; item 28.
+- Checked: Django 6.0's `get_connection()` and the SMTP `EmailBackend` accept `host`, `port`, `username`, `password`, `use_tls`, `use_ssl` and `timeout` per call.
+
+**Open:** items 23–28 in §4.
+
+**Scan:** no manual changes.
+
+**Commands run:** `find`, `date`, and a `python -c` check of Django's `get_connection` and `EmailBackend` signatures. No git commands. Only this file changed.
+
+### 2026-11-26 — Why a providers app, and what SES is (Q&A)
+
+**Asked:** Create `apps/providers` with Django's `startapp` (already the decided method, §3). Why do we need a providers app at all, instead of sending directly, as in a `utils.py` the user pasted from another project? What is SES, and why would we write `ses.py` if we send through SMTP?
+
+**Answer (no decision yet):**
+- The pasted file has no email-sending code (validation, OTP, token and rate-limit helpers only).
+- The provider layer exists for: one Transient/Permanent error classification for the retry logic (Phase 4, D9); `provider_message_id`, which Django's `send_mail()` doesn't return (needed by the webhooks, Phase 5); `FakeProvider` send counting and fault injection (Phase 4 reliability tests); and swapping SMTP/SES/fake by setting without touching `deliver()`. It is an app because `ProviderEvent` and the SNS webhook live there in Phase 5.
+- SMTP is a protocol; SES (Amazon Simple Email Service) is AWS's sending service. SES can be used through its own SMTP endpoint or through its API (boto3 `sesv2`). The overview and PRD FR-6.6 name SES for production; `ses.py` is task 4.6, not part of 1.7.
+- SES API vs SES SMTP is a trade-off: the API returns the `MessageId` directly, gives structured error codes and uses IAM credentials. SES SMTP would need no `ses.py` and no boto3, but needs separate SMTP credentials and parsing of the reply. To decide before Phase 4.
+
+**Manual change (detected by scan):** [apps/notifications/filters.py](../apps/notifications/filters.py) was saved at 16:50 IST, after this file. Its content matches the recorded behavior (IST for times without an offset; status, kind, recipient, created_after, created_before). `ruff format --check` and `ruff check` pass on it. The exact edit can't be seen without git; the user can tell if it was more than a re-save.
+
+**Commands run:** `find`, `ls`, `date`, `sed`, `cat`, `awk`, `ruff format --check` and `ruff check` on that file. No git commands. Only this file changed.
+
+### 2026-11-26 — Task 1.7 explained (no code yet)
+
+**Asked:** Explain in detail what task 1.7 (providers and basic sending) contains and how it will be built, before starting it.
+
+**Answer (plan only):** a new `apps/providers` app (`base.py` with `EmailMessage`, `SendResult`, the `EmailProvider` protocol and `ProviderError` → `Transient`/`PermanentProviderError`; `fake.py`, `console.py`, `smtp.py` on stdlib `smtplib`; `registry.get_provider()` from `EMAIL_PROVIDER`). In `apps/notifications/services.py`: `send_now()` (Phase 1 only: `PENDING → QUEUED`, then `deliver()`) and `deliver(notification_id)` (claim `QUEUED → PROCESSING` with `attempt_count + 1`, render the pinned version, `from_email` or `DEFAULT_FROM_EMAIL`, send outside any transaction, then `SENT` with `provider_message_id` or `FAILED` with `last_error_code`). The view calls `send_now()` after `create_notification()`. Plus the `fake_provider` fixture, email settings, `.env.example`, and tests. No new dependency, no migration, no state-machine change. `NotificationAttempt`, retries, dead letters and SES stay in Phase 4.
+
+**Open:** items 23–26 in §4 (POST status after the send, transient errors in Phase 1, ConsoleProvider + production guard, `SMTP_TIMEOUT_SECONDS`).
+
+**Scan:** no manual changes (nothing newer than this file, `.ruff_cache` included).
+
+**Commands run:** `find`, `ls`, `wc`, `grep`, `sed`, `cat`, `date`. No git commands. Only this file changed.
+
+### 2026-11-26 — Pylance warning: `Import "django_filters" could not be resolved from source`
+
+**Asked:** Help resolving the Pylance warning `reportMissingModuleSource` on `import django_filters` in [apps/notifications/filters.py](../apps/notifications/filters.py).
+
+**Findings (editor only; the code and tests are fine):**
+- The VS Code Problems panel had exactly one warning in the whole workspace: this one. `django`, `rest_framework` and the rest resolve.
+- django-filter 26.2 is installed in `.venv` (`D:\notifyX\notifyX\.venv\Lib\site-packages\django_filters`, installed 13:06 today). The global Pythons (3.14 and 3.11) have none of the project packages.
+- The VS Code workspace folder is `d:\notifyX` (the parent of the repo). The Python Environments extension has `d:\notifyX\notifyX\.venv\Scripts\python.exe` selected for it; the older Python-extension entry still remembers the global `C:\Program Files\Python314\python.exe` as auto-selected.
+- "Resolved from source" means Pylance found only the bundled type stubs, not the package. VS Code started at 10:25, before django-filter was installed at 13:06, so Pylance's package list is stale.
+
+**Fix given to the user:** Command Palette, "Python: Restart Language Server"; if the warning stays, "Python: Select Interpreter" and pick the `.venv` interpreter (the status bar should show `.venv`), then "Developer: Reload Window". The assistant changed no editor settings.
+
+**Side finding (told to the user, not changed):** the user settings format Python on save with `ms-python.black-formatter` (88 columns), but the project uses `ruff format` with `line-length = 100`. Saving a file can rewrap it, and the `ruff-format` pre-commit hook then rewrites it back, so a commit can fail with "files were modified by this hook". The Ruff extension is not installed. Offered to set the workspace formatter to Ruff if the user wants.
+
+**Scan:** no manual changes; only `.ruff_cache` entries were newer than this file (16:23 IST).
+
+**Commands run:** `find`, `ls`, `grep`, `sed`, a read-only sqlite query of VS Code's workspace state, `python -c` import checks, the VS Code diagnostics tool, a python edit of this file. No git commands. No other files changed.
 
 ### 2026-11-26 — Git and pip commands for committing task 1.6
 

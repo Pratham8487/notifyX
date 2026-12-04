@@ -24,6 +24,13 @@ if DEBUG:
 if not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
 
+# console prints emails and fake drops them: neither may ever run in production.
+if EMAIL_PROVIDER not in {"smtp", "ses"}:  # noqa: F405
+    raise ImproperlyConfigured(
+        "EMAIL_PROVIDER must be smtp or ses in production; "
+        f"{EMAIL_PROVIDER!r} never delivers email."  # noqa: F405
+    )
+
 
 # ============================================================
 # SECURITY CONFIGURATION

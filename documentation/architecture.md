@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft v1.0 |
-| **Last updated** | 2026-11-26 |
+| **Last updated** | 2026-12-04 |
 | **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
 This document describes **how NotifyX works**: components, request flows, data model, queue topology, reliability and security design, folder structure and tech stack. The *why* behind each major choice is summarized in §15 (decision log).
@@ -722,9 +722,10 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Broker |
 | `REDIS_CACHE_URL` | `redis://localhost:6379/1` | Throttling cache |
 | `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
-| `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `ses` \| `fake` |
+| `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `ses` \| `fake`; production accepts only `smtp` or `ses` (`ses` arrives in Phase 4) |
 | `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025` | Mailpit in dev |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025`, —, —, `False` | One system-wide SMTP account; Mailpit in dev |
+| `SMTP_TIMEOUT_SECONDS` | `10` | Per socket wait (connect, each reply); rules §7.4 |
 | `AWS_REGION`, `SES_CONFIGURATION_SET` | `ap-south-1`, — | SES (credentials via the AWS chain) |
 | `SNS_ALLOWED_TOPIC_ARNS` | — | Webhook topic allowlist (CSV) |
 | `OTP_HASH_SECRET` | — | HMAC key (required) |

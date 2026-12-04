@@ -36,6 +36,13 @@ def test_email_goes_to_the_fake_provider():
     assert settings.EMAIL_PROVIDER == "fake"
 
 
+def test_smtp_settings_hold_no_real_account():
+    """A Gmail or other account in .env must never reach the tests."""
+    assert (settings.SMTP_HOST, settings.SMTP_PORT) == ("localhost", 1025)
+    assert (settings.SMTP_USER, settings.SMTP_PASSWORD) == ("", "")
+    assert settings.DEFAULT_FROM_EMAIL.endswith("@notifyx.test")
+
+
 def test_aws_credentials_are_dummies():
     assert os.environ["AWS_ACCESS_KEY_ID"] == "testing"
     assert os.environ["AWS_SECRET_ACCESS_KEY"] == "testing"

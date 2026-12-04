@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "apps.clients",
     "apps.email_templates",
     "apps.notifications",
+    "apps.providers",
 ]
 
 
@@ -134,6 +135,28 @@ DATABASES = {
         ),
     }
 }
+
+
+# ============================================================
+# EMAIL DELIVERY (architecture.md §13)
+# ============================================================
+
+# Who sends the email: smtp | console | fake (ses arrives in Phase 4). Tests force "fake";
+# production accepts only smtp or ses.
+EMAIL_PROVIDER = config("EMAIL_PROVIDER", default="smtp")
+
+# Sender for clients without a from_email of their own (PRD FR-1.7).
+DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="no-reply@notifyx.local")
+
+# One SMTP account for the whole system. The defaults are Mailpit: docker compose up -d mailpit,
+# inbox at http://localhost:8025. Gmail: smtp.gmail.com, 587, TLS on, an App Password.
+SMTP_HOST = config("SMTP_HOST", default="localhost")
+SMTP_PORT = config("SMTP_PORT", default=1025, cast=int)
+SMTP_USER = config("SMTP_USER", default="")
+SMTP_PASSWORD = config("SMTP_PASSWORD", default="")
+SMTP_USE_TLS = config("SMTP_USE_TLS", default=False, cast=bool)
+# Per socket wait (connect, each reply), rules.md §7.4.
+SMTP_TIMEOUT_SECONDS = config("SMTP_TIMEOUT_SECONDS", default=10, cast=int)
 
 
 # ============================================================

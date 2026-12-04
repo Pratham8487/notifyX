@@ -55,6 +55,15 @@ CELERY_TASK_ALWAYS_EAGER = False
 EMAIL_PROVIDER = "fake"
 FAKE_PROVIDER_LATENCY_MS = 0
 
+# Fixed, credential-free values, so SMTP tests never pick up a real account from .env.
+DEFAULT_FROM_EMAIL = "no-reply@notifyx.test"
+SMTP_HOST = "localhost"
+SMTP_PORT = 1025
+SMTP_USER = ""
+SMTP_PASSWORD = ""
+SMTP_USE_TLS = False
+SMTP_TIMEOUT_SECONDS = 10
+
 # Overwrite (not setdefault) so a real AWS profile on the machine can never be used.
 os.environ["AWS_ACCESS_KEY_ID"] = "testing"
 os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"  # noqa: S105 - dummy, test-only value

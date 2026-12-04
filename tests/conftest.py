@@ -1,7 +1,6 @@
 """Shared pytest setup: layer markers, Redis isolation and common fixtures.
 
-Fixtures that need later models are added with their tasks: fake_provider (1.7). The Celery
-pytest plugin arrives in Phase 2.
+The Celery pytest plugin arrives in Phase 2.
 
 Name clash: `api_client` is DRF's test client; NotifyX's APIClient model is `client_app`.
 """
@@ -13,6 +12,8 @@ from django.conf import settings
 from rest_framework.test import APIClient
 
 from apps.clients.services import create_client
+from apps.providers.fake import FakeProvider
+from apps.providers.registry import get_provider
 from tests.factories import EmailTemplateFactory
 from tests.helpers import flush_test_redis, layer_of
 
@@ -90,6 +91,15 @@ def order_receipt_template(client_app):
         html_body="<p>Hi {{ customer_name }}, you paid {{ amount }}.</p>",
         text_body="Hi {{ customer_name }}, you paid {{ amount }}.",
     )
+
+
+@pytest.fixture
+def fake_provider():
+    """The FakeProvider instance deliver() uses (EMAIL_PROVIDER = "fake"), cleared first."""
+    provider = get_provider()
+    assert isinstance(provider, FakeProvider), "test settings must use the fake provider"
+    provider.reset()
+    return provider
 
 
 @pytest.fixture

@@ -3,9 +3,12 @@
 wait_for_status() (Phase 2) and the secrecy-scan helpers (Phase 3) are added in their phases.
 """
 
+import uuid
 from pathlib import Path
 
 import redis
+
+from apps.providers.base import EmailMessage
 
 TESTS_DIR = Path(__file__).resolve().parent
 
@@ -46,3 +49,17 @@ def flush_test_redis(*urls: str) -> None:
     for url in urls:
         with redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2) as client:
             client.flushdb()
+
+
+def make_email_message(**changes) -> EmailMessage:
+    """A provider EmailMessage with harmless example values; pass fields to change them."""
+    fields = {
+        "notification_id": str(uuid.uuid4()),
+        "to": "user@example.com",
+        "from_email": "shop@example.com",
+        "subject": "Your order ORD-1001",
+        "html": "<p>Hi John</p>",
+        "text": "Hi John",
+        **changes,
+    }
+    return EmailMessage(**fields)
