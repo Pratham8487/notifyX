@@ -1,10 +1,14 @@
 from django.contrib import admin
 from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/v1/notifications/", include("apps.notifications.urls")),
     path("api/v1/", include("apps.email_templates.urls")),  # /api/v1/templates/
+    # OpenAPI 3 schema (YAML; ?format=json for JSON) and Swagger UI. Open without a key.
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
 ]
 
 # Errors outside DRF views also use the JSON error envelope (only when DEBUG is False).

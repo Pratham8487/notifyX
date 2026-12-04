@@ -12,6 +12,7 @@ Every query is scoped to the calling client (ClientScopedViewSet), so another cl
 notification is a 404. Notifications are never edited or deleted through the API.
 """
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status
 from rest_framework.response import Response
 
@@ -32,6 +33,9 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Clie
     filterset_class = NotificationFilter
     http_method_names = ["get", "post", "head", "options"]  # no PUT, PATCH or DELETE
 
+    @extend_schema(
+        request=NotificationCreateSerializer, responses={202: NotificationAcceptedSerializer}
+    )
     def create(self, request):
         payload = NotificationCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)

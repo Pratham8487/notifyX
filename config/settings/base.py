@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     # Third-party
     "rest_framework",
     "django_filters",
+    "drf_spectacular",
     # Custom applications
     "apps.core",
     "apps.clients",
@@ -107,6 +108,34 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     # DRF's JSONParser plus a 32-level nesting limit (deep JSON was a 500).
     "DEFAULT_PARSER_CLASSES": ["apps.core.parsers.SafeJSONParser"],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+
+# ============================================================
+# API DOCS: OpenAPI schema and Swagger UI (PRD FR-9.1)
+# ============================================================
+
+# A fixed Swagger UI release, never `latest`: people type their API key into this page.
+SWAGGER_UI_DIST = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.35.1"
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "NotifyX API",
+    "DESCRIPTION": (
+        "Email notifications for client applications. Every /api/v1/ endpoint needs the "
+        "header `Authorization: Api-Key <key>`; in Swagger UI, click Authorize and enter "
+        "`Api-Key <key>`."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,  # don't list /api/schema/ itself
+    "SCHEMA_PATH_PREFIX": r"/api/v1",  # tags come from the path segment after it
+    "COMPONENT_SPLIT_REQUEST": True,  # separate request and response shapes
+    # The docs are open to anyone, even with a wrong key (user decision 2026-12-04); the API
+    # they describe is not. Production exposure is decided in Phase 6.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "SERVE_AUTHENTICATION": [],
+    "SWAGGER_UI_DIST": SWAGGER_UI_DIST,
+    "SWAGGER_UI_FAVICON_HREF": f"{SWAGGER_UI_DIST}/favicon-32x32.png",
 }
 
 

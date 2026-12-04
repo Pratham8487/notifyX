@@ -11,7 +11,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 
 | Phase | Theme | Week | Testing focus | Status |
 |---|---|---|---|---|
-| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | 🟨 In progress (1.1–1.7 done; 1.8 API docs next) |
+| [1](#phase-1--core-notification-service) | Core notification service | 1 | Unit + API | ✅ Done (2026-12-04) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | Unit + integration | ⬜ Not started |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | Unit + API + security | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | Integration + failure injection | ⬜ Not started |
@@ -90,15 +90,20 @@ A phase is done only when **all** of these hold:
 - [x] `services.deliver(notification_id)`: render → send → `SENT` / `FAILED`. Called **synchronously** by the API in this phase (through `send_now()`, which does `PENDING → QUEUED` first); it becomes the Celery task body in Phase 2. In Phase 1 every failure is final (`FAILED` + `last_error_code`); retries come in Phase 4.
 
 **1.8 Docs**
-- [ ] drf-spectacular: `/api/schema/` and `/api/docs/` list every endpoint built so far; `manage.py spectacular --fail-on-warn` passes.
+- [x] drf-spectacular: `/api/schema/` and `/api/docs/` list every endpoint built so far; `manage.py spectacular --fail-on-warn` passes. Docs open without a key (user decision); `Api-Key` shown as the `ApiKeyAuth` scheme; Swagger UI pinned to 5.35.1. Test: `api/test_api_docs.py`.
 
 ### Acceptance criteria
 
 1. `docker compose up -d postgres mailpit` → `python manage.py migrate` → `create_api_client demo` works.
+   *Evidence:* ✅ 2026-12-04: `POSTGRES_PORT=5433 docker compose up -d postgres mailpit` (the native PostgreSQL 18 keeps 5432), then `migrate` applied every migration on the fresh container and `create_api_client demo` created the client.
 2. Create a template, `POST` a notification → the email appears in the Mailpit UI; `GET` shows `SENT` with `sent_at`.
+   *Evidence:* ✅ manual run 2026-12-04 (client `demo1`, template `welcome`): `202 SENT`, GET `SENT` with `sent_at`; the Mailpit API shows the email with the same Message-ID as `provider_message_id` (memory.md work log). Automated: `api/test_notification_api.py::test_create_sends_and_returns_202_with_the_result`.
 3. A template with an undefined variable is rejected with `400 template_error`; a syntax error returns the line number.
+   *Evidence:* ✅ `api/test_notification_api.py::test_an_undefined_variable_is_a_template_error`, `api/test_template_api.py::test_a_syntax_error_returns_400_with_the_line_number`.
 4. Client B reading client A's notification or template gets `404`.
+   *Evidence:* ✅ `security/test_api_permissions.py` (templates and notifications: detail, new version, list).
 5. A sandbox-escape attempt (e.g. `{{ ''.__class__.__mro__ }}`) fails to render.
+   *Evidence:* ✅ `security/test_template_sandbox.py`.
 
 ### Tests
 

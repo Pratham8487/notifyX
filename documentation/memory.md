@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-12-04 |
-| **Last repository scan** | 2026-12-04 16:59 IST (acceptance criterion 2 demonstrated by the user; no manual file changes) |
+| **Last repository scan** | 2026-12-04 17:58 IST (start of task 1.8, after the user's commit `0ccb72b` of task 1.7: no manual file changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -16,13 +16,13 @@
 
 | Item | State |
 |---|---|
-| Stage | Implementation started |
-| Active phase | Phase 1, Core notification service. Tasks 1.1–1.7 ✅ done (restructure, test foundation, core building blocks, API clients, email templates, notifications, providers and sending); next is task 1.8 (drf-spectacular API docs; the dependency still needs approval) |
-| Phase progress | Phase 1 🟨 In progress; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `send_now()`/`deliver()` and `/api/v1/notifications/` (POST sends synchronously and answers 202 with `SENT`/`FAILED`, GET list with filters, GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider`, `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()` |
-| Tests | 603 passing (unit 438, api 109, security 54, integration 2); coverage of `apps/` is 100% (930 statements, 146 branches). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
+| Stage | Implementation; **Phase 1 complete (2026-12-04)** |
+| Active phase | Phase 1 ✅ done: tasks 1.1–1.8 and acceptance criteria 1–5, each with its evidence in [phases.md](phases.md#acceptance-criteria). Next: Phase 2, asynchronous processing (Redis + Celery), not started |
+| Phase progress | Phase 1 ✅ Done; phases 2–6 ⬜ Not started ([phases.md](phases.md#progress)) |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `send_now()`/`deliver()` and `/api/v1/notifications/` (POST sends synchronously and answers 202 with `SENT`/`FAILED`, GET list with filters, GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider`, `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key |
+| Tests | 612 passing (unit 438, api 118, security 54, integration 2); coverage of `apps/` is 100% (943 statements, 146 branches). Run with `python -m pytest`, because `pytest.exe` is blocked by Smart App Control. API tests need Redis: `docker compose up -d redis` |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Item 29 (which parts of their other project's `email_service.py` they still want). Commit task 1.7 with their own git. Approve drf-spectacular for 1.8 |
+| Waiting on the user | Commit task 1.8 and the Phase 1 completion with their own git. Restart their `runserver` (it still served the old URLs, so `/api/docs/` gave 404). Item 29 (which parts of their other project's `email_service.py` they still want). A go-ahead for Phase 2 |
 
 ## 2. Repository snapshot
 
@@ -47,12 +47,12 @@ notifyX/                              # repository root (contains .git)
 │   ├── testing-strategy.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6)
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
 │   ├── __init__.py
-│   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/); handler404/handler500
+│   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/), api/schema/, api/docs/; handler404/handler500
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
@@ -72,6 +72,7 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── models.py                 # APIClient (name unique, key_prefix idx, key_hash, from_email "", is_active, last_used_at)
 │   │   ├── services.py               # generate_api_key, hash_api_key, create_client, get_client_for_key, rotate_key, deactivate, touch_last_used
 │   │   ├── authentication.py         # ApiKeyAuthentication ("Authorization: Api-Key nx_<8hex>_<43>")
+│   │   ├── schema.py                 # drf-spectacular extension: the ApiKeyAuth security scheme (loaded in apps.py ready())
 │   │   ├── admin.py                  # no add/delete; deactivate + rotate actions (keys shown once, no-store)
 │   │   ├── templates/admin/clients/apiclient/rotated_keys.html
 │   │   ├── management/commands/create_api_client.py
@@ -109,7 +110,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── factories.py                  # ClientAppFactory, EmailTemplateFactory, NotificationFactory
 │   ├── testapp/                      # test-only app (Record model, /whoami/ view + urls; no migrations), installed only by test settings
 │   ├── unit/                         # helpers, test env, validators, exceptions, middleware, core models, pagination, viewsets, client services/command/admin, email renderer, template services/admin, state machine, notification services/admin, parsers, core serializers; 1.7: provider base/fake/console/smtp/registry, deliver, production settings (subprocess)
-│   ├── api/                          # test_authentication.py, test_template_api.py, test_notification_api.py, test_json_limits.py (Redis guard active)
+│   ├── api/                          # test_authentication.py, test_template_api.py, test_notification_api.py, test_json_limits.py, test_api_docs.py (Redis guard active)
 │   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s: templates and notifications), test_delivery_privacy.py
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
@@ -148,7 +149,7 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 - **System Python** (`C:\Program Files\Python314`) also has global packages: Django 6.0.1, DRF 3.17.1, celery 5.6.3 and python-decouple 3.8, but no psycopg. Always activate `.venv`:
   - PowerShell: `.venv\Scripts\Activate.ps1`;
   - Command Prompt: `.venv\Scripts\activate.bat`.
-- **2026-12-04:** Docker Desktop running; `notifyx-redis-1` healthy; `notifyx-mailpit-1` started by the assistant (`docker compose up -d mailpit`, inbox http://localhost:8025). The compose postgres container is still not used (native PG 18 on 5432).
+- **2026-12-04:** Docker Desktop running; `notifyx-redis-1` healthy; `notifyx-mailpit-1` started by the assistant (`docker compose up -d mailpit`, inbox http://localhost:8025). The compose postgres container `notifyx-postgres-1` (volume `notifyx_postgres_data`) was created and migrated for acceptance criterion 1 with `POSTGRES_PORT=5433`, then stopped; the native PG 18 stays the development database on 5432. A plain `docker compose up -d` would now recreate postgres on 5432 and clash with the native service. The user's dev DB is migrated, with clients `demo` and `demo1`.
 
 ## 3. Key decisions
 
@@ -212,6 +213,8 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-11-26 | Indexes: `(api_client, -created_at)`, `(api_client, status, -created_at)`, `(api_client, kind, -created_at)`, `(api_client, recipient, -created_at)` (one per list filter, rules §5) and `(status, processing_started_at)`. The `api_client` FK has `db_index=False`, because every composite index starts with it. DB check constraints on `status`, `kind` and `priority`. The admin is view-only. `notification_created` is logged at INFO with IDs and the template name/version, never the recipient or context (stdlib logging until structlog) | models.py, admin.py, services.py |
 | 2026-12-04 | **Task 1.7 decisions approved** (user: "6 questions na haa answer che", items 23–28): POST stays `202` with the real status after the send; a transient error ends `FAILED` in Phase 1 (retries in Phase 4); `ConsoleProvider` writes to stdout and `production.py` refuses `console`/`fake`; new setting `SMTP_TIMEOUT_SECONDS` (10) in `.env.example` and architecture.md §13; `SMTPProvider` uses Django's `EmailMultiAlternatives` + `get_connection()`; one system SMTP account in `.env` (`SMTP_*` names), per-client SMTP only as a later feature | §4 items 23–28, task 1.7 |
 | 2026-12-04 | **Task 1.7 implementation details.** `deliver()` claims `QUEUED → PROCESSING` with `attempt_count + 1` (False → `delivery_skipped`, no-op), renders the pinned version, sends outside any transaction, then `SENT` (`provider_message_id`, `last_error_code` cleared) or `FAILED`. Failure codes: the provider's code, `template_error`, or `unhandled_error` (logged with traceback; also a misconfigured `EMAIL_PROVIDER`). If the row moved during the send, the result isn't written (`delivery_result_not_recorded` WARNING). Logs: `email_sent` (INFO, `duration_ms`), `email_send_failed` (ERROR); IDs, provider and code only. SMTP codes: 4xx and network errors are Transient (`smtp_connection_error`, `smtp_timeout`, `smtp_temporary_error`, `smtp_recipient_deferred`, `smtp_sender_deferred`); 5xx and setup errors are Permanent (`smtp_rejected`, `smtp_recipient_refused`, `smtp_sender_refused`, `smtp_auth_failed`, `smtp_not_supported`, `smtp_error`). Server reply text never enters the error. `SMTPProvider` opens and closes the connection itself: a failed QUIT after acceptance is a WARNING (`smtp_close_failed`), not a failed send. Our own `Message-ID` (sender's domain) is the `provider_message_id`. Production refuses any `EMAIL_PROVIDER` other than `smtp`/`ses`. Test settings pin SMTP to `localhost:1025` with no credentials and `DEFAULT_FROM_EMAIL=no-reply@notifyx.test` | apps/providers, apps/notifications/services.py, config/settings |
+| 2026-12-04 | **Task 1.8 approvals.** Package: "haa package ni manjuri che": drf-spectacular 0.30.0 with attrs 26.1.0, inflection 0.5.1, jsonschema 4.26.0, jsonschema-specifications 2025.9.1, referencing 0.37.0, rpds-py 2026.9.1 and uritemplate 4.2.0; PyYAML 6.0.3 (already installed via pre-commit) also gets a runtime pin. Its metadata lists Django 6.0 and Python 3.14; Windows cp314 wheels exist; installed in `.venv`, and Smart App Control did not block `rpds-py` (imports checked). Docs access: `/api/schema/` and `/api/docs/` open without an API key (user's choice); production exposure to be decided in Phase 6. Commit: the user commits 1.7 themselves (no git by the assistant) | requirements/, config/ (task 1.8) |
+| 2026-12-04 | **Task 1.8 details.** `drf_spectacular` in `INSTALLED_APPS`, `DEFAULT_SCHEMA_CLASS` AutoSchema. `SPECTACULAR_SETTINGS`: title "NotifyX API", version 1.0.0, `SCHEMA_PATH_PREFIX` `/api/v1`, `COMPONENT_SPLIT_REQUEST`, `SERVE_INCLUDE_SCHEMA` off, `SERVE_PERMISSIONS` AllowAny and `SERVE_AUTHENTICATION` [] (docs open even with a wrong key). Swagger UI pinned to `swagger-ui-dist@5.35.1` (released 2026-11-19; `latest` 5.36.0 was 11 days old), favicon from the same version. `apps/clients/schema.py` describes `ApiKeyAuthentication` as `ApiKeyAuth` (apiKey in the `Authorization` header). `@extend_schema` on the custom `create`/`update` views gives the real request serializers and the 202/201 answers. PyYAML's pin moved from development.txt to base.txt (runtime dependency now) | config/settings/base.py, config/urls.py, apps/clients/schema.py, views |
 
 ## 4. Open questions and pending confirmations
 
@@ -228,7 +231,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 **Raised 2026-11-20 in the Phase 1 notification plan, awaiting the user:**
 
 8. Dependencies for Phase 1 (ask-first, rules §2.3). Versions from the dry run:
-   - **Runtime:** Jinja2 3.1.6 approved and installed 2026-11-26 (with MarkupSafe 3.0.4). django-filter 26.2 approved and installed 2026-11-26 (task 1.6). drf-spectacular 0.30.0 (1.8) *still pending*.
+   - **Runtime:** Jinja2 3.1.6 approved and installed 2026-11-26 (with MarkupSafe 3.0.4). django-filter 26.2 approved and installed 2026-11-26 (task 1.6). drf-spectacular 0.30.0 (1.8) approved 2026-12-04 and installed in `.venv` (pins go into `requirements/base.txt` with task 1.8).
    - **Dev:** all approved and installed 2026-11-20 (ruff and pre-commit for 1.1; pytest, pytest-django, pytest-cov, pytest-mock and factory-boy for 1.2).
    - **Pins and removals:** approved and done 2026-11-20.
 9. ~~Local PostgreSQL port.~~ Decided 2026-11-20: compose publishes on 5432 (see §3).
@@ -286,13 +289,49 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user answers item 29 and commits task 1.7 with their own git.
+1. The user commits task 1.8 + Phase 1 completion, restarts `runserver` and opens http://localhost:8000/api/docs/. Item 29 stays open (not blocking).
+1a. ~~Commit task 1.7~~ done by the user 2026-12-04 (`0ccb72b`, pre-commit hooks passed).
 2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
-3. Then 1.8 (drf-spectacular; dependency approval still pending), then the Phase 1 acceptance run (criteria 1–5), then Phase 2.
+3. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04. Next: Phase 2 (2.1 Redis/Celery setup, 2.2 queues and routing, 2.3 tasks and async flow, 2.4 dedicated workers, 2.5 Celery test setup with `celery[pytest]`, a new dev dependency to approve, 2.6 isolation smoke test).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-04 — Phase 1 task 1.8: API docs (drf-spectacular); Phase 1 complete
+
+**Asked:** "Commit done" (the user committed task 1.7 as `0ccb72b` on `main`; pre-commit hooks passed; LF→CRLF warnings only), then "have aagad no plan batado aje phase 01 complete kari devano che".
+
+**Created:** [apps/clients/schema.py](../apps/clients/schema.py) (ApiKeyAuth scheme), [tests/api/test_api_docs.py](../tests/api/test_api_docs.py) (9 tests: every endpoint listed, security on every operation, request/response shapes, filters, docs open with or without a wrong key, Swagger UI pinned, `spectacular --fail-on-warn`).
+
+**Modified:** [requirements/base.txt](../requirements/base.txt) (drf-spectacular 0.30.0, attrs, inflection, jsonschema, jsonschema-specifications, referencing, rpds-py, uritemplate, PyYAML), [requirements/development.txt](../requirements/development.txt) (PyYAML pin moved out), [config/settings/base.py](../config/settings/base.py) (app, schema class, `SPECTACULAR_SETTINGS`), [config/urls.py](../config/urls.py), [apps/clients/apps.py](../apps/clients/apps.py) (`ready()` loads the extension), `@extend_schema` in [apps/notifications/views.py](../apps/notifications/views.py) and [apps/email_templates/views.py](../apps/email_templates/views.py). Docs: [phases.md](phases.md) (1.8 ticked; evidence under each acceptance criterion; Phase 1 ✅ Done), [architecture.md](architecture.md) §10 (docs open) and §12.1 (`send_now`).
+
+**Commands and results:**
+- `pip install --dry-run -r requirements/development.txt`: nothing to install (every pin matches `.venv`).
+- TDD: the docs tests failed first (no URLs, unknown command), then 7/9 passed; POST/PUT showed no request body until `@extend_schema`, then 9/9. Mutation: with the auth extension disabled, drf-spectacular warned "could not resolve authenticator", and both the security test and the `--fail-on-warn` test failed; restored.
+- `ruff format .` (1 file reformatted), `ruff check .`: all checks passed.
+- `python -m pytest --cov=apps`: **612 passed**, coverage **100%** (943 statements, 146 branches). Layers: unit 438, api 118, security 54, integration 2.
+- `manage.py spectacular --fail-on-warn` with the development and test settings: OK (4 paths). `makemigrations --check --dry-run`: no changes. `manage.py check`: no issues.
+- The user's running `runserver` answered 404 on `/api/schema/` and `/api/docs/`: it had not reloaded the new settings and URLs. Needs a restart.
+- **Acceptance criterion 1**, with the compose container: `POSTGRES_PORT=5433 docker compose up -d postgres mailpit` (container healthy, published on 5433), `migrate` applied every migration on the fresh DB, `create_api_client demo` created the client (key line not shown). Then `docker compose stop postgres`.
+
+**Phase 1 Definition of Done:** all task boxes ticked; criteria 1–5 demonstrated with their evidence in phases.md; the listed Phase 1 tests exist and pass; full suite, ruff and migrations clean; coverage 100% (not dropped); new settings in `.env.example` and architecture §13 (1.7; 1.8 adds none from the environment); deviations written back (docs open, `send_now`); no secrets in the user's commit (`git status` showed no `.env`; the detect-private-key hook passed); Phase 1 status ✅.
+
+**Scan:** no manual file changes at the start (17:58 IST). No git commands by the assistant.
+
+
+### 2026-12-04 — Task 1.8 approvals; package installed in `.venv`
+
+**Asked:** "commit kari next task start kariye ne", then "haa package ni manjuri che" and "have eni pachi 1.8 start kariye ne". Answered through a question dialog: the user commits task 1.7 themselves; `/api/docs/` stays open (recommended option).
+
+**Done:**
+- `pip download` (wheels only, into a separate scratchpad folder) to read the metadata: drf-spectacular 0.30.0 lists Django 6.0 and Python 3.14; `rpds-py` and `PyYAML` have cp314 Windows wheels.
+- `python -m pip install drf-spectacular==0.30.0` into `.venv`: installed attrs 26.1.0, drf-spectacular 0.30.0, inflection 0.5.1, jsonschema 4.26.0, jsonschema-specifications 2025.9.1, referencing 0.37.0, rpds-py 2026.9.1 and uritemplate 4.2.0. `import drf_spectacular`, `import rpds, jsonschema` and `yaml.__with_libyaml__` all work under Smart App Control.
+
+**Not done yet:** no repository file changed for 1.8 (requirements, settings, URLs, tests), so the user's commit of 1.7 doesn't pick up half of 1.8. Waiting for the user's word that 1.7 is committed.
+
+**Scan:** no manual changes (17:05 IST). **Commands run:** `find`, `date`, `pip index versions`, `pip install --dry-run`, `pip download`, `unzip -p` (METADATA), `pip install`, `pip show`/`pip freeze`, `python -c` import checks. No git commands. Only this file changed.
+
 
 ### 2026-12-04 — Phase 1 acceptance criterion 2 demonstrated (Mailpit)
 

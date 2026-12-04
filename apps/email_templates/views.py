@@ -9,6 +9,7 @@ Every query is scoped to the calling client (ClientScopedViewSet), so another cl
 template is a 404.
 """
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status
 from rest_framework.response import Response
 
@@ -32,12 +33,14 @@ class EmailTemplateViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Cli
     def get_queryset(self):
         return super().get_queryset().latest_active()
 
+    @extend_schema(request=TemplateCreateSerializer, responses={201: EmailTemplateSerializer})
     def create(self, request):
         payload = TemplateCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         template = services.create_template(request.auth, **payload.validated_data)
         return Response(EmailTemplateSerializer(template).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(request=TemplateContentSerializer, responses={201: EmailTemplateSerializer})
     def update(self, request, name=None):
         payload = TemplateContentSerializer(data=request.data)
         payload.is_valid(raise_exception=True)

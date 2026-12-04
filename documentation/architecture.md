@@ -492,7 +492,7 @@ The API's `on_commit` fast path claims its own event with the same `SKIP LOCKED`
 | GET | `/api/v1/analytics/` | Delivery statistics | `200` | 5 |
 | GET | `/health/live/`, `/health/ready/` | Liveness / readiness | `200` / `503` | 6 |
 | GET | `/metrics` | Prometheus (internal network only) | `200` | 5 |
-| GET | `/api/schema/`, `/api/docs/` | OpenAPI schema / Swagger UI | `200` | 1 |
+| GET | `/api/schema/`, `/api/docs/` | OpenAPI schema / Swagger UI; open without an API key (user decision 2026-12-04; production exposure decided in Phase 6) | `200` | 1 |
 
 **Example — send notification**
 
@@ -637,7 +637,7 @@ notifyX/                                   # repository root
 │   │   ├── models.py                      # Notification, NotificationAttempt, OutboxEvent, DeadLetter
 │   │   ├── enums.py                       # Status, Kind, Priority, transition table
 │   │   ├── routing.py                     # queue names, task routes, priority mapping
-│   │   ├── services.py                    # create_notification, transition, deliver, replay
+│   │   ├── services.py                    # create_notification, transition, deliver, replay (+ send_now, Phase 1 only)
 │   │   ├── outbox.py                      # enqueue_event, publish_event, relay loop
 │   │   ├── tasks.py                       # send_email, send_otp_email, maintenance tasks
 │   │   ├── retry.py                       # calculate_retry_delay(kind, retry_number)
