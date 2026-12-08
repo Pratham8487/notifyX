@@ -4,9 +4,9 @@
 |---|---|
 | **Product** | NotifyX — Scalable Asynchronous Email Notification Platform |
 | **Status** | Draft v1.0 |
-| **Last updated** | 2026-11-19 |
+| **Last updated** | 2026-12-08 |
 | **Source** | [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
-| **Related docs** | [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) |
+| **Related docs** | [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) |
 
 ---
 
@@ -19,7 +19,7 @@ NotifyX is a centralized, multi-tenant email notification service. Client applic
 - survives broker and provider failures without losing accepted notifications (transactional outbox, retries, dead-letter queue);
 - tracks every email from acceptance to delivery, bounce or failure.
 
-NotifyX is also a portfolio project. The bar is not "it sends email" but "every engineering decision is deliberate, tested and measured".
+NotifyX is also a portfolio project. The bar is not "it sends email" but "every engineering decision is deliberate, verified and measured".
 
 ## 2. Problem statement
 
@@ -156,7 +156,7 @@ Every application that sends email re-implements the same plumbing — provider 
 | FR-6.3 | Notifications that exhaust retries or hit an unexpected error are recorded in a **dead-letter store**, visible in admin and replayable by command. | M | 4 |
 | FR-6.4 | **Transactional outbox:** the notification row and its publish event are written in one database transaction; a relay publishes pending events. A broker outage delays notifications but never loses them. | M | 4 |
 | FR-6.5 | **Idempotent processing:** a redelivered task for a notification that is already `SENT` (or later) does nothing. Every send attempt is recorded with its outcome. | M | 4 |
-| FR-6.6 | Delivery goes through a provider abstraction: Amazon SES in production, SMTP (Mailpit) in development, a fake provider for tests and load tests. | M | 1 (SMTP, fake) · 4 (SES) |
+| FR-6.6 | Delivery goes through a provider abstraction: Amazon SES in production, SMTP (Mailpit) in development, a fake provider for load tests. | M | 1 (SMTP, fake) · 4 (SES) |
 | FR-6.7 | Notifications stuck in `PROCESSING` past a lease are recovered automatically. | S | 4 |
 | FR-6.8 | Circuit breaker that pauses sending while the provider is failing. | C | — |
 
@@ -186,8 +186,7 @@ Every application that sends email re-implements the same plumbing — provider 
 | FR-9.1 | OpenAPI 3 schema at `/api/schema/` and interactive docs at `/api/docs/`. | M | 1 (generated) · 6 (polished) |
 | FR-9.2 | `docker compose up` runs the complete stack. | M | 6 |
 | FR-9.3 | README covering setup, architecture summary and measured benchmark results. | M | 6 |
-| FR-9.4 | An automated test suite organized by layer (unit, API, integration, security, reliability, end-to-end) plus Locust load tests, documented in [testing-strategy.md](testing-strategy.md). | M | 1 → 6 |
-| FR-9.5 | A CI pipeline (GitHub Actions) that runs the tests, coverage gates, lint, migration check and Docker build on every push and pull request. | M | 6 |
+| FR-9.5 | A CI pipeline (GitHub Actions) that runs lint, the migration check and the Docker build on every push and pull request. | M | 6 |
 
 ## 7. Notification lifecycle
 
@@ -211,7 +210,7 @@ The full transition table lives in [architecture.md §6](architecture.md#6-notif
 
 ## 8. Non-functional requirements
 
-> **All numeric performance and reliability values below are targets to validate in Phase 6, not results.** No number goes into the README or a resume until a recorded test run supports it.
+> **All numeric performance and reliability values below are targets to validate in Phase 6, not results.** No number goes into the README or a resume until a recorded benchmark run supports it.
 
 ### 8.1 Performance targets
 
@@ -247,22 +246,12 @@ The full transition table lives in [architecture.md §6](architecture.md#6-notif
 
 - **Scalability:** the API, workers and outbox relay are stateless and scale horizontally; PostgreSQL is the source of truth; multiple relay instances can run concurrently.
 - **Observability:** any notification can be traced by its ID across logs, attempts, provider events and metrics.
-- **Maintainability:** test coverage per §8.5; lint-clean (`ruff`); typed public service functions; docs updated at the end of each phase.
+- **Maintainability:** lint-clean (`ruff`); typed public service functions; docs updated at the end of each phase.
 - **Portability:** the whole stack runs in Docker on Linux. Local development of the Django API on Windows is supported; Celery workers run in Docker because Celery's prefork pool does not support Windows.
-
-### 8.5 Quality and testing
-
-| ID | Requirement |
-|---|---|
-| NFR-Q1 | Automated tests exist at every layer: unit, API, integration, security, reliability, end-to-end and performance ([testing-strategy.md §3](testing-strategy.md#3-test-layers)). pytest + pytest-django is the test runner. |
-| NFR-Q2 | Tests run against real PostgreSQL and Redis and a real Celery worker. SQLite and Celery eager mode are never used to claim correctness. |
-| NFR-Q3 | Coverage ≥ 80% overall on `apps/` and 90–100% on OTP logic, gated in CI from Phase 6. Coverage is a floor, not proof of quality. |
-| NFR-Q4 | Every failure scenario ([testing-strategy.md §11](testing-strategy.md#11-reliability-and-failure-testing)) and security requirement ([§12](testing-strategy.md#12-security-testing)) has an automated test. |
-| NFR-Q5 | The full regression suite runs in GitHub Actions on every push and pull request; a red pipeline blocks merging. |
 
 ## 9. Success metrics
 
-From the overview's engineering metrics. Each is measured by the Phase 6 load tests ([testing-strategy.md §13](testing-strategy.md#13-performance-and-load-testing)) and recorded in `documentation/benchmarks.md`.
+From the overview's engineering metrics. Each is measured by the Phase 6 load tests (Locust) and recorded in `documentation/benchmarks.md`.
 
 | Metric | What it demonstrates | How it is measured |
 |---|---|---|
@@ -276,7 +265,7 @@ From the overview's engineering metrics. Each is measured by the Phase 6 load te
 
 ## 10. Constraints and assumptions
 
-- **Stack** (fixed by the overview): Python 3.14, Django 6.0 + DRF, Celery, Redis, PostgreSQL, Jinja2, Amazon SES, Docker, Prometheus + Grafana, pytest. No second web framework.
+- **Stack** (fixed by the overview): Python 3.14, Django 6.0 + DRF, Celery, Redis, PostgreSQL, Jinja2, Amazon SES, Docker, Prometheus + Grafana. No second web framework.
 - **Amazon SES sandbox:** sending is restricted to verified recipients and 200 messages per 24 hours. Development uses Mailpit; load tests use the fake provider; production access is requested before deployment.
 - **Redis as broker:** no native dead-letter queue; priorities within one queue are emulated and approximate; unacknowledged messages are redelivered after the visibility timeout.
 - **Email providers can duplicate:** delivery is at-least-once.
@@ -297,7 +286,6 @@ From the overview's engineering metrics. Each is measured by the Phase 6 load te
 | Retry countdown longer than the broker visibility timeout | Duplicate execution | Retry cap (600 s) far below visibility timeout (3600 s), checked at startup |
 | Scope creep | Project never finishes | Strict phase order in [phases.md](phases.md); AI boundaries in [rules.md](rules.md) |
 | Overclaiming results | Credibility loss in interviews | Claims only from recorded benchmark runs |
-| Tests pass but miss real distributed behavior (eager Celery, SQLite, over-mocking) | Bugs in routing, serialization, transactions or concurrency reach production | Real PostgreSQL, Redis and Celery worker in integration tests; `transaction=True` tests for the outbox; mocks only at boundaries |
 
 ## 12. Future scope (not planned)
 

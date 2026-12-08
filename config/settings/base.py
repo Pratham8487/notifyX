@@ -9,6 +9,9 @@ from pathlib import Path
 
 from decouple import Csv, config
 
+# Queues and routes are defined once there (rules.md §4); it imports only kombu.
+from apps.notifications import routing
+
 # ============================================================
 # BASE CONFIGURATION
 # ============================================================
@@ -186,6 +189,51 @@ SMTP_PASSWORD = config("SMTP_PASSWORD", default="")
 SMTP_USE_TLS = config("SMTP_USE_TLS", default=False, cast=bool)
 # Per socket wait (connect, each reply), rules.md §7.4.
 SMTP_TIMEOUT_SECONDS = config("SMTP_TIMEOUT_SECONDS", default=10, cast=int)
+
+
+# ============================================================
+# CELERY (architecture.md §9; config/celery.py reads every CELERY_* setting)
+# ============================================================
+
+CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://localhost:6379/0")
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    # Redis redelivers a message not acknowledged within this many seconds. It must stay
+    # above the longest retry countdown, RETRY_BACKOFF_MAX_SECONDS (checked at startup).
+    "visibility_timeout": 3600,
+    "socket_timeout": 2,  # rules.md §7.4
+    "socket_connect_timeout": 2,
+    "priority_steps": routing.PRIORITY_STEPS,
+}
+# Workers wait for Redis instead of exiting when it is still starting.
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# The API publishes once and never waits on a down broker (a POST would hang for seconds).
+# A failed publish is logged; the Phase 4 outbox relay publishes it again.
+CELERY_TASK_PUBLISH_RETRY = False
+
+# Never pickle (rules.md §3.2).
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+
+# Notification status lives in PostgreSQL, so there is no result backend (D5).
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_RESULT_BACKEND = None
+
+# Acknowledge after the task finishes: a crashed worker means redelivery, not loss.
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+
+# Bound every provider call. The hard limit also sets the PROCESSING lease (Phase 4).
+CELERY_TASK_SOFT_TIME_LIMIT = 25
+CELERY_TASK_TIME_LIMIT = 30
+
+CELERY_TASK_QUEUES = routing.TASK_QUEUES
+CELERY_TASK_ROUTES = routing.TASK_ROUTES
+CELERY_TASK_DEFAULT_QUEUE = routing.BULK_QUEUE
+# A route to a queue that isn't listed above is an error, not a new queue no worker reads.
+CELERY_TASK_CREATE_MISSING_QUEUES = False
+
+# Longest retry countdown in seconds (architecture.md §5.3); retries arrive in Phase 4.
+RETRY_BACKOFF_MAX_SECONDS = config("RETRY_BACKOFF_MAX_SECONDS", default=600, cast=int)
 
 
 # ============================================================

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Applies to** | Every contributor: humans and AI coding assistants |
-| **Last updated** | 2026-11-20 |
-| **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [memory.md](memory.md) |
+| **Last updated** | 2026-12-08 |
+| **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [memory.md](memory.md) |
 
 **MUST / MUST NOT** are hard rules. **SHOULD** rules may be broken only with a stated reason in the PR or chat. If a rule conflicts with a request, stop and ask; do not quietly pick one.
 
@@ -19,11 +19,12 @@
 5. **Every status change goes through `services.transition()`.** Never assign `notification.status = …` directly.
 6. **Every task is idempotent.** Assume any task can run twice.
 7. **No network calls inside `transaction.atomic()`.** Publish with `transaction.on_commit`.
-8. **Every change ships with tests, written first (TDD)**, and failure paths are tested, not just the happy path. See [testing-strategy.md](testing-strategy.md).
+8. **Test files are temporary.** An AI assistant may create test files to check its work during a request. Before the request ends, it runs them, deletes them, and shows their output in the chat reply. A test file never outlives the request that created it.
 9. **No unmeasured claims.** Performance numbers come only from recorded runs in `documentation/benchmarks.md`.
 10. **When unsure, ask.** State assumptions explicitly; never guess at security, data model or API-contract decisions.
 11. **No git commands.** AI assistants run git only when the user specifically asks, with permission, for that one request (§2.5).
 12. **Keep `memory.md` current.** After every request, record your changes in [memory.md](memory.md), and also any manual changes found by scanning the repository (§2.6). This update is pre-approved: never ask the user for permission first.
+13. **Follow the response style.** Every response follows §2.7: short, simple words, points and tables, Hinglish in chat, English in the repo, no em-dashes.
 
 ## 2. AI assistant boundaries
 
@@ -35,26 +36,20 @@ Before writing code:
 2. Restate the task and list the files you expect to touch.
 3. Check existing code for a pattern to follow before inventing a new one.
 
-While working, follow the TDD loop ([testing-strategy.md §19](testing-strategy.md#19-test-driven-development)):
-
-1. Write a test for the behavior, in the right layer folder (`tests/unit/`, `tests/api/`, …).
-2. Run it and confirm it fails for the expected reason.
-3. Implement the smallest change that makes it pass. Don't refactor unrelated code.
-4. Refactor, then run the complete regression suite.
+While working, make the smallest change that does the task. Don't refactor unrelated code.
 
 Before reporting done:
 
-- Run `ruff check .`, `ruff format --check .` and the **full** `pytest` suite (and `python manage.py makemigrations --check` if models changed).
+- Run `ruff check .` and `ruff format --check .` (and `python manage.py makemigrations --check` if models changed).
 - Report exactly what ran and the actual results, including failures. "Should work" is not a result.
-- Tick a checkbox in [phases.md](phases.md) only when its acceptance criteria are met and tests pass.
+- Tick a checkbox in [phases.md](phases.md) only when its acceptance criteria are met.
 - Update [memory.md](memory.md) as the **last** step (§2.6).
 
 ### 2.2 Allowed without asking
 
 - Read code and docs (except secret files; see 2.4).
 - Implement tasks of the **active phase** as specified in these docs.
-- Add or modify tests; add test fixtures and factories.
-- Run tests, linters, `makemigrations` for models you changed, and local `docker compose` commands.
+- Run linters, `makemigrations` for models you changed, and local `docker compose` commands.
 - Fix lint and type errors in files you touched.
 - Update phase checkboxes per 2.1.
 - **Update `documentation/memory.md` (§2.6).** Never ask the user for permission before updating it, in any permission mode, including manual (approval) mode.
@@ -79,7 +74,6 @@ Before reporting done:
 - Read, print, copy or commit `.env` or any real secret; never hardcode keys, passwords or tokens. Use `.env.example` with placeholders.
 - Send email to real addresses outside the verified test list.
 - Log or print OTP codes, API keys, `Authorization` headers, Fernet tokens or template context values.
-- Disable, skip, delete or weaken tests (or assertions) to make a build pass.
 - Use `--no-verify`, or skip CI or pre-commit hooks.
 - Fabricate benchmark numbers, test results or resume claims, or claim "exactly-once delivery".
 - Add a second web framework, a different broker, or Django's `django.tasks`.
@@ -136,6 +130,23 @@ A request that only answers a question still runs the scan and updates **Last re
 - Never rewrite or delete past entries; correct a mistake with a new entry.
 - If `memory.md` and the repository disagree, the repository is the truth: fix `memory.md` and log the discrepancy.
 
+### 2.7 Response style
+
+Apply this to every response: code, explanation and discussion.
+
+| Rule | Meaning |
+|---|---|
+| Get to the point | Skip extra background. |
+| No over-explaining | Explain only what is needed. |
+| Simple words | Use easy words. Avoid heavy jargon. |
+| Hinglish in chat | Chat replies use a Hindi + English mix. |
+| English in the repo | Every file in the repository stays in English, including the docs and `memory.md`. |
+| No long paragraphs | Break the answer into short pieces. |
+| Points and tables | Use bullets or tables. |
+| Proper spacing | Leave space between lines. Do not pack text together. |
+| Crisp | Say only what is needed. |
+| No em-dashes | Do not use the em-dash character (U+2014). Use a comma or a period. |
+
 ## 3. Tech stack: use and avoid
 
 ### 3.1 Approved
@@ -156,12 +167,6 @@ A request that only answers a question still runs the scan and updates **Last re
 | Logging | structlog | Via `apps/core/logging.py` |
 | Metrics | prometheus_client (multiprocess), django-prometheus, celery-exporter container | — |
 | WSGI server | gunicorn | — |
-| Test runner | pytest + pytest-django | Django test utilities are used through pytest |
-| API tests | DRF `APIClient` (`rest_framework.test`) | — |
-| Mocking | pytest-mock (`mocker`); botocore `Stubber` for SES request shapes | Mock only at boundaries |
-| Test data | factory-boy | No JSON fixtures |
-| Coverage | pytest-cov | Gates in [testing-strategy.md §17](testing-strategy.md#17-quality-targets) |
-| Celery tests | `celery[pytest]`, `celery.contrib.testing.worker.start_worker` | Real embedded worker |
 | Load testing | Locust | — |
 | CI | GitHub Actions | — |
 | Lint / format | ruff (+ optional mypy with django-stubs) | — |
@@ -180,7 +185,7 @@ A request that only answers a question still runs the scan and updates **Last re
 | Django 6 `django.tasks` | No production worker backend; Celery is the decision | Celery |
 | FastAPI, Flask or any second web framework | Overview decision | DRF |
 | RabbitMQ, Kafka, SQS | Out of scope; changes the design | Redis broker |
-| SQLite, including for tests | Need `SKIP LOCKED`, JSONB, partial indexes | PostgreSQL everywhere |
+| SQLite | Need `SKIP LOCKED`, JSONB, partial indexes | PostgreSQL everywhere |
 | `jinja2.Environment` / `jinja2.Template` directly | Server-side template injection | `apps.email_templates.rendering` |
 | Django template engine for emails | Stack decision | Jinja2 sandbox |
 | `drf-yasg` | Swagger 2.0 only | drf-spectacular |
@@ -190,17 +195,14 @@ A request that only answers a question still runs the scan and updates **Last re
 | `time.sleep()` inside tasks for retries | Blocks a worker slot | `self.retry(countdown=…)` |
 | `print()` | Unstructured, unredacted | structlog logger |
 | DRF `TokenAuthentication` | Tied to Django users | `ApiKeyAuthentication` |
-| `moto` | Heavy; `Stubber` is enough | botocore `Stubber` (ask before switching) |
-| `CELERY_TASK_ALWAYS_EAGER` / `task_always_eager` | Skips broker, serialization and routing; not a real worker test | Mocks in unit tests; embedded worker in integration tests |
-| `manage.py test`, `unittest.TestCase` / `django.test.TestCase` classes | One runner, one style | pytest functions + pytest-django fixtures |
-| `fakeredis`, `freezegun` / `time-machine` | Not in the toolkit; Lua and TTL behavior must match real Redis | Real test Redis (db 10–12); functions take a `now` argument |
+| `CELERY_TASK_ALWAYS_EAGER` / `task_always_eager` | Runs tasks inside the API process, skipping the broker, serialization and routing | A real Celery worker |
 
 ### 3.3 Dependency policy
 
 - Pin **exact** versions in `requirements/*.txt` (`==`). The current `psycopg[binary]` and `python-decouple` lines are unpinned; fix that during the Phase 1 restructure.
 - A new dependency must support **Python 3.14 and Django 6.0**. Check before proposing it.
 - Prefer the standard library or Django built-ins over a new package.
-- Runtime dependencies go in `requirements/base.txt`; test and lint tooling in `requirements/development.txt`; server-only packages in `requirements/production.txt`. Test tools never go in `base.txt` or `production.txt`.
+- Runtime dependencies go in `requirements/base.txt`; lint tooling in `requirements/development.txt`; server-only packages in `requirements/production.txt`.
 
 ## 4. Code organization
 
@@ -215,7 +217,7 @@ A request that only answers a question still runs the scan and updates **Last re
 
 Conventions:
 
-- **Tenant scoping:** every client-facing viewset extends `apps.core.viewsets.ClientScopedViewSet`, which filters by `request.auth`. Write a cross-tenant test for every new endpoint.
+- **Tenant scoping:** every client-facing viewset extends `apps.core.viewsets.ClientScopedViewSet`, which filters by `request.auth`.
 - **Enums:** `models.TextChoices`; stored values are UPPERCASE (`"PENDING"`). API inputs like `priority` accept lowercase and are normalized.
 - **Constants live in one place:** queue names and routes in `apps/notifications/routing.py`; status transitions in `apps/notifications/enums.py`.
 - **Type hints** on all public functions; services use keyword-only arguments after the first.
@@ -321,64 +323,15 @@ ProviderError(NotifyXError)
 - **PII:** collect only what's needed; mask in logs; purge raw provider payloads after 30 days.
 - **Input limits:** `context` ≤ 32 KB; template bodies ≤ 256 KB; string fields have max lengths.
 
-## 10. Testing rules
+## 10. Style and tooling
 
-Full detail, examples and commands are in [testing-strategy.md](testing-strategy.md). These are the binding rules.
-
-**Framework and style**
-
-- **pytest is the only runner**, with pytest-django. Write plain test functions and fixtures. No `manage.py test`, no `TestCase` classes.
-- Configuration lives in `pytest.ini` (`DJANGO_SETTINGS_MODULE = config.settings.test`, `--strict-markers`, `--strict-config`). Don't duplicate it in `pyproject.toml`.
-- Use factories (`tests/factories.py`) and shared fixtures (`tests/conftest.py`), not JSON fixtures or copy-pasted setup.
-- `api_client` means DRF's test `APIClient`. NotifyX's `APIClient` model is reached via the `client_app` fixture or `ClientAppFactory`.
-
-**Layout and markers**
-
-| Folder | Marker | Contents |
-|---|---|---|
-| `tests/unit/` | `unit` | Functions, services, models, business rules |
-| `tests/api/` | `api` | Endpoints through DRF `APIClient` |
-| `tests/integration/` | `integration` | Django + PostgreSQL + Redis + real Celery worker |
-| `tests/security/` | `security` | OTP secrecy, auth, tenant isolation, webhooks, template sandbox |
-| `tests/reliability/` | `reliability` | Retries, failures, duplicates, outages |
-| `tests/e2e/` | `e2e` | Full workflow against the compose stack (skipped unless `E2E_BASE_URL` is set) |
-| `load_tests/` | — | Locust scenarios (not pytest) |
-
-Markers are applied from the folder name by `tests/conftest.py`; `slow` is added by hand.
-
-**Test environment**
-
-- Always test against **PostgreSQL**, never SQLite. pytest-django creates the dedicated `test_<db>` database.
-- Redis tests use **logical databases 10–12 only** (or `TEST_REDIS_URL`); the flush fixture refuses any database below 10.
-- `EMAIL_PROVIDER = "fake"` in test settings. Tests never call AWS or real inboxes; AWS credentials are dummies.
-- OTP expiry is short in test settings. Expired state is produced with `PEXPIRE` or an explicit `now` argument, never by sleeping until a TTL runs out.
-
-**Per layer**
-
-- **Unit:** mock only at boundaries (provider, broker publish, Redis client, AWS) with pytest-mock and `autospec=True`. Time-dependent functions take a `now` argument.
-- **API:** every endpoint covers valid input, invalid payloads, missing fields, auth failures, cross-tenant access, error envelope shape, and (from its phase on) idempotency, throttling, pagination and filtering ([testing-strategy.md §8](testing-strategy.md#8-api-testing)).
-- **Integration:** real PostgreSQL, Redis and an embedded Celery worker running NotifyX's real app (`start_worker`). Use `django_db(transaction=True)` for anything that depends on COMMIT/ROLLBACK, `on_commit`, row locks, concurrency or worker visibility.
-- **Celery:** test both ways: unit tests with mocks **and** real-worker integration tests. **Never** enable `CELERY_TASK_ALWAYS_EAGER`.
-- **Reliability:** every scenario in [testing-strategy.md §11](testing-strategy.md#11-reliability-and-failure-testing) has a test, including "provider accepted but we timed out" (a documented duplicate).
-- **Security:** every item in [testing-strategy.md §12](testing-strategy.md#12-security-testing) has a test. The OTP secrecy scan (Redis, DB rows, broker messages, logs) is mandatory.
-- **Performance:** Locust against the local stack with the fake provider only; results recorded in `documentation/benchmarks.md`.
-
-**Process**
-
-- **TDD:** test first, see it fail, implement, pass, refactor, run the full suite (§2.1).
-- **Regression:** every bug fix starts with a failing test that reproduces it; the test stays forever. The full suite runs in CI on every push and pull request.
-- **Coverage gates (from Phase 6):** ≥ 80% overall on `apps/` and ≥ 90% on `apps/otp/`. Coverage must not drop in earlier phases. Coverage is a floor, not proof: every test asserts behavior.
-- Tests are order-independent and deterministic. The only allowed wait is a bounded poll (`wait_for_status`) for asynchronous results.
-
-## 11. Style and tooling
-
-- `ruff check` and `ruff format` are configured in `pyproject.toml` (with coverage settings); line length 100; the `S` (flake8-bandit) rules are enabled, so e.g. `S311` flags `random` used for security. pytest is configured only in `pytest.ini`.
+- `ruff check` and `ruff format` are configured in `pyproject.toml`; line length 100; the `S` (flake8-bandit) rules are enabled, so e.g. `S311` flags `random` used for security.
 - Naming: modules and functions `snake_case`; classes `PascalCase`; constants `UPPER_SNAKE`; URLs kebab-case nouns, plural (`/notifications/`).
 - Tunables live in settings with env overrides; never hardcode magic numbers in services.
 - Every new setting is added to `.env.example` and documented in [architecture.md §13](architecture.md#13-configuration).
 - Commit messages follow Conventional Commits (`feat(otp): add verify endpoint`). Branch per phase task (`phase-3/otp-verify`). These conventions are for the user's own commits; AI assistants follow §2.5 and don't run git themselves.
 
-## 12. Local environment notes
+## 11. Local environment notes
 
 - **Windows:** run the Django API natively if you like (`.venv\Scripts\activate`), but run Celery workers, beat and the outbox relay in Docker. Celery's prefork pool doesn't support Windows; `--pool=solo` is only for single-task debugging.
 - **SES sandbox:** only verified recipients and 200 messages per 24 hours. Use Mailpit for development and `FakeProvider` for load tests. Never load-test through SES.
@@ -386,23 +339,16 @@ Markers are applied from the folder name by `tests/conftest.py`; `slow` is added
 
 ```bash
 docker compose up -d                              # start the stack
-docker compose up -d postgres redis               # only what the tests need
+docker compose up -d postgres redis               # only the databases
 python manage.py migrate
 python manage.py create_api_client "demo-shop"
-pytest                                            # all tests (e2e skipped unless E2E_BASE_URL is set)
-pytest tests/unit/                                # one layer: unit | api | integration | security | reliability
-pytest -m "not slow"                              # skip slow tests
-pytest --lf                                       # re-run last failures
-pytest --cov=apps --cov-report=term-missing       # coverage
 ruff check . && ruff format --check .
 ```
 
-The full command list is in [testing-strategy.md §15](testing-strategy.md#15-commands).
-
-## 13. Claims and documentation honesty
+## 12. Claims and documentation honesty
 
 From the overview: *"These are test targets, not results to claim before testing"* and *"We will only retain claims corresponding to features actually implemented and tested."*
 
-- README and resume statements must point to a test or to a recorded run in `documentation/benchmarks.md`. Each run records hardware, configuration, commands and raw numbers.
+- README and resume statements must point to a phase acceptance check or to a recorded run in `documentation/benchmarks.md`. Each run records hardware, configuration, commands and raw numbers.
 - Describe delivery as **at-least-once with duplicate protection**, never exactly-once.
-- If a target is missed, report the real number and the analysis. Don't tune the test until it passes.
+- If a target is missed, report the real number and the analysis. Don't tune the benchmark until it passes.

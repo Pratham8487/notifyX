@@ -1,12 +1,12 @@
 """Notification API (PRD FR-2.1, 2.2, 2.4, 2.5).
 
-    POST /api/v1/notifications/        validate, test-render, store, send          202
+    POST /api/v1/notifications/        validate, test-render, store, queue         202
     GET  /api/v1/notifications/        my notifications, newest first, filtered    200
     GET  /api/v1/notifications/{id}/   one notification's status                   200
 
-Phase 1 sends within the POST (services.send_now), so the 202 carries the real result,
-SENT or FAILED; a failed send is still a 202, with the reason in last_error_code on GET.
-From Phase 2 a worker sends and POST answers before the email goes out.
+POST answers before the email goes out: the 202 says QUEUED, and a Celery worker sends it
+(services.publish, tasks.py). GET shows the result later: SENT, or FAILED with the reason in
+last_error_code.
 
 Every query is scoped to the calling client (ClientScopedViewSet), so another client's
 notification is a 404. Notifications are never edited or deleted through the API.
@@ -47,7 +47,7 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Clie
             context=data["context"],
             priority=data["priority"],
         )
-        services.send_now(notification.id)
+        # create_notification() has queued it already (on_commit runs at once here).
         notification.refresh_from_db(fields=["status"])
         return Response(
             NotificationAcceptedSerializer(notification).data, status=status.HTTP_202_ACCEPTED

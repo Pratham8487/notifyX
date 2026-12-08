@@ -1,6 +1,6 @@
-"""services.deliver() and send_now(): render, send and record the result (phases.md task 1.7).
+"""services.deliver(): render, send and record the result (phases.md task 1.7).
 
-deliver() is the future Celery task body (Phase 2), so it takes an ID and must be safe to run
+deliver() is the Celery task body (tasks.py), so it takes an ID and must be safe to run
 twice. In Phase 1 every failure is final: transient errors are retried only from Phase 4.
 """
 
@@ -12,7 +12,7 @@ from django.db.models import F
 from apps.email_templates.services import create_version
 from apps.notifications.enums import Status
 from apps.notifications.models import Notification
-from apps.notifications.services import deliver, send_now
+from apps.notifications.services import deliver
 from apps.providers.base import PermanentProviderError, SendResult, TransientProviderError
 from tests.factories import NotificationFactory
 
@@ -265,30 +265,6 @@ def test_logs_carry_ids_but_no_personal_data(make, fake_provider, caplog):
     logged = caplog.text + " ".join(str(vars(r)) for r in caplog.records)
     for private in (RECIPIENT, "John", "ORD-1001", "2500", "Your order"):
         assert private not in logged
-
-
-# --- send_now(): the Phase 1 stand-in for the outbox publish ---------------------------------
-
-
-def test_send_now_queues_then_delivers(make, fake_provider):
-    notification = make(status=Status.PENDING)
-
-    send_now(notification.id)
-
-    notification = reloaded(notification)
-    assert notification.status == Status.SENT
-    assert fake_provider.sends_for(notification.id) == 1
-    assert notification.queued_at <= notification.processing_started_at <= notification.sent_at
-
-
-@pytest.mark.parametrize("status", [Status.QUEUED, Status.SENT, Status.CANCELLED])
-def test_send_now_only_takes_a_pending_notification(make, fake_provider, status):
-    notification = make(status=status)
-
-    send_now(notification.id)
-
-    assert reloaded(notification).status == status
-    assert fake_provider.sends_for(notification.id) == 0
 
 
 def test_attempt_count_adds_to_the_stored_value(make, fake_provider):

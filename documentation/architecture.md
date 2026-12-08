@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | Draft v1.0 |
-| **Last updated** | 2026-12-04 |
-| **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [testing-strategy.md](testing-strategy.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
+| **Last updated** | 2026-12-08 |
+| **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
 This document describes **how NotifyX works**: components, request flows, data model, queue topology, reliability and security design, folder structure and tech stack. The *why* behind each major choice is summarized in §15 (decision log).
 
@@ -46,17 +46,10 @@ Versions marked *installed* come from the current `requirements.txt`; the rest a
 | Metrics | prometheus_client, django-prometheus, celery-exporter | — | API, worker, queue metrics |
 | Dashboards | Prometheus + Grafana | — | Scraping and visualization |
 | WSGI server | gunicorn | — | Production HTTP server |
-| Test runner | pytest + pytest-django | — | Primary test framework; Django test utilities via pytest |
-| API tests | DRF `APIClient` | (with DRF) | Calling endpoints the way client apps do |
-| Mocking | pytest-mock; botocore `Stubber` | — | External boundaries (provider, broker, Redis, AWS) |
-| Test data / coverage | factory-boy, pytest-cov | — | Factories; coverage gates (80% overall, 90% OTP) |
-| Celery tests | `celery[pytest]` (`start_worker`) | same as Celery | Real embedded worker in integration tests |
 | Load testing | Locust | — | Latency, throughput and isolation experiments |
 | Lint / format | ruff | — | Linting and formatting |
 | Containers | Docker, Docker Compose | — | Local stack and deployment |
-| CI/CD | GitHub Actions | — | Tests, coverage, lint, migration check, Docker build, deploy |
-
-The full testing approach (layers, tools, configuration, CI pipeline) is in [testing-strategy.md](testing-strategy.md).
+| CI/CD | GitHub Actions | — | Lint, migration check, Docker build, deploy |
 
 ## 3. System context
 
@@ -137,14 +130,16 @@ sequenceDiagram
     API->>API: authenticate · throttle · validate · test-render template
     API->>DB: BEGIN · INSERT notification PENDING · INSERT outbox_event · COMMIT
     opt on_commit fast path
+        API->>DB: PENDING to QUEUED (first, so a fast worker never sees PENDING)
         API->>Broker: publish send_email(notification_id) to queue bulk
-        API->>DB: mark outbox_event published · PENDING to QUEUED
+        API->>DB: mark outbox_event published
     end
     API-->>App: 202 Accepted (id, status)
     opt fast path failed (broker down)
         Relay->>DB: claim unpublished events FOR UPDATE SKIP LOCKED
+        Relay->>DB: PENDING to QUEUED (no-op if already QUEUED)
         Relay->>Broker: publish send_email(notification_id)
-        Relay->>DB: mark published · PENDING to QUEUED
+        Relay->>DB: mark published
     end
     Broker->>W: deliver task (IDs only)
     W->>DB: lock row · QUEUED to PROCESSING · INSERT attempt · COMMIT
@@ -267,7 +262,7 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: accepted (row + outbox event)
-    PENDING --> QUEUED: published to broker
+    PENDING --> QUEUED: about to be published
     PENDING --> CANCELLED: OTP superseded
     QUEUED --> PROCESSING: worker claimed
     QUEUED --> CANCELLED: OTP expired or superseded
@@ -287,7 +282,7 @@ stateDiagram-v2
 | From | To | Trigger | Actor |
 |---|---|---|---|
 | — | `PENDING` | Request accepted | API |
-| `PENDING` | `QUEUED` | Outbox event published | API fast path / relay |
+| `PENDING` | `QUEUED` | Just before the task is published (a fast worker must never find the row `PENDING`) | API fast path / relay |
 | `PENDING`, `QUEUED` | `CANCELLED` | New OTP for same recipient + purpose; client cancel (future) | API |
 | `QUEUED` | `PROCESSING` | Worker claims the row | Worker |
 | `PROCESSING` | `PROCESSING` | Lease expired (worker died); redelivered task reclaims | Worker |
@@ -420,7 +415,6 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 | 0 | Celery broker | Kombu-managed keys |
 | 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | DRF throttle counters |
 | 2 | OTP store | Keys below |
-| 10–12 | Test broker / cache / OTP store | Used only by `config.settings.test`; flushed between tests ([testing-strategy.md §5.2](testing-strategy.md#52-test-settings--configsettingstestpy)) |
 
 **Required server settings:** `maxmemory-policy noeviction` (evicting broker messages or OTP keys is data loss) and `appendonly yes` with `appendfsync everysec`.
 
@@ -444,7 +438,7 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 | `bulk` | `notifications.send_email` | worker-bulk | 8 | 4 |
 | `maintenance` | `notifications.recover_stale_processing`, `notifications.prune_outbox`, `providers.prune_raw_payloads` | worker-bulk | shared | — |
 
-Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notifications/routing.py`. Clients influence only the in-queue priority of `bulk` messages. Per the Celery docs, Redis emulates priorities with one list per priority step and treats **0 as the highest priority**. Verify ordering with a test before relying on it.
+Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notifications/routing.py`. Clients influence only the in-queue priority of `bulk` messages. Per the Celery docs, Redis emulates priorities with one list per priority step and treats **0 as the highest priority**. Checked against real Redis on 2026-12-08: `HIGH`, then `NORMAL`, then `LOW`, and the same priority keeps its publish order.
 
 **Core Celery settings**
 
@@ -454,6 +448,7 @@ Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notif
 | `task_ignore_result` | `True` | Status lives in PostgreSQL |
 | `task_acks_late` | `True` | Ack after completion → crash means redelivery, not loss |
 | `task_reject_on_worker_lost` | `True` | Requeue if the child process dies |
+| `task_publish_retry` | `False` | A POST never waits on a down broker (about 4 s on Windows, one connection attempt); the outbox relay publishes again (Phase 4) |
 | `broker_transport_options.visibility_timeout` | `3600` | > max retry countdown (600 s) |
 | `task_soft_time_limit` / `task_time_limit` | `25` / `30` s | Bound provider calls; also defines the `PROCESSING` lease (60 s) |
 | `worker_send_task_events` / `task_send_sent_event` | `True` | Required by celery-exporter |
@@ -462,8 +457,8 @@ Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notif
 **Outbox relay loop.** Poll every `OUTBOX_POLL_INTERVAL_SECONDS` (default 1 s) when idle, or immediately again after a full batch:
 
 1. `SELECT … FROM outbox_event WHERE published_at IS NULL AND available_at <= now() ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`.
-2. For each event, `app.send_task(task_name, args=[aggregate_id], queue=queue, priority=priority)`.
-3. On success, set `published_at` and transition `PENDING → QUEUED`. On failure, increment `publish_attempts`, set `available_at` with backoff, and log.
+2. For each event, transition `PENDING → QUEUED` (a no-op if the fast path already did), then `app.send_task(task_name, args=[aggregate_id], queue=queue, priority=priority)`.
+3. On success, set `published_at`. On failure, increment `publish_attempts`, set `available_at` with backoff, and log.
 
 The API's `on_commit` fast path claims its own event with the same `SKIP LOCKED` query, so the fast path and the relay never publish the same event concurrently. A crash *after* publishing but *before* marking can still publish twice; worker idempotency absorbs that.
 
@@ -515,7 +510,7 @@ HTTP/1.1 202 Accepted
 
 {
   "id": "6f1c7a52-3b0e-4f6e-9d8a-1d2c3b4a5e6f",
-  "status": "PENDING",
+  "status": "QUEUED",
   "kind": "STANDARD",
   "created_at": "2026-11-19T15:45:02.481+05:30"
 }
@@ -575,14 +570,12 @@ notifyX/                                   # repository root
 │   ├── architecture.md                    # this document
 │   ├── rules.md                           # engineering + AI rules
 │   ├── phases.md                          # delivery plan and checklists
-│   ├── testing-strategy.md                # test layers, tools, commands, CI
 │   ├── memory.md                          # living project memory: status, snapshot, work log
 │   ├── benchmarks.md                      # recorded load-test results (Phase 6)
 │   └── ses-setup.md                       # SES identities, config set, SNS (Phase 5)
 ├── README.md                              # setup, usage, results (Phase 6)
 ├── manage.py
-├── pytest.ini                             # pytest configuration (only place for it)
-├── pyproject.toml                         # ruff + coverage configuration
+├── pyproject.toml                         # ruff configuration
 ├── .env.example                           # every setting, no real secrets
 ├── .gitignore
 ├── .pre-commit-config.yaml
@@ -590,7 +583,7 @@ notifyX/                                   # repository root
 ├── docker-compose.yml                     # full local stack
 ├── requirements/
 │   ├── base.txt                           # runtime deps, exact pins
-│   ├── development.txt                    # -r base.txt + test/lint/load tools
+│   ├── development.txt                    # -r base.txt + lint/load tools
 │   └── production.txt                     # -r base.txt + gunicorn
 ├── config/                                # Django project package
 │   ├── __init__.py                        # exposes celery_app
@@ -602,7 +595,6 @@ notifyX/                                   # repository root
 │       ├── __init__.py
 │       ├── base.py                        # shared settings, decouple config
 │       ├── development.py
-│       ├── test.py                        # test DB, Redis db 10–12, fake provider, short OTP TTL
 │       └── production.py                  # security hardening + validation
 ├── apps/
 │   ├── __init__.py
@@ -663,16 +655,6 @@ notifyX/                                   # repository root
 │   └── analytics/
 │       ├── services.py                    # aggregate queries (counts, rates, percentiles)
 │       └── serializers.py · views.py · urls.py
-├── tests/                                 # see testing-strategy.md §4
-│   ├── conftest.py                        # shared fixtures, folder-based markers, Celery plugin
-│   ├── factories.py                       # factory-boy factories
-│   ├── helpers.py                         # wait_for_status(), secrecy scan helpers
-│   ├── unit/                              # functions, services, models, rules
-│   ├── api/                               # endpoints via DRF APIClient
-│   ├── integration/                       # real PostgreSQL + Redis + embedded Celery worker
-│   ├── security/                          # OTP secrecy, auth, tenant isolation, webhooks, sandbox
-│   ├── reliability/                       # retries, failures, duplicates, outages
-│   └── e2e/                               # full workflow against the compose stack
 ├── load_tests/
 │   ├── locustfile.py                      # Phase 6 load scenarios 0, A–D
 │   └── README.md
@@ -681,7 +663,7 @@ notifyX/                                   # repository root
 │   ├── redis/redis.conf                   # noeviction, AOF
 │   ├── prometheus/prometheus.yml
 │   └── grafana/provisioning/{datasources,dashboards}/
-└── .github/workflows/ci.yml               # tests, coverage gates, lint, migrations, Docker build
+└── .github/workflows/ci.yml               # lint, migrations, Docker build
 ```
 
 Each app's `apps.py` uses `name = "apps.<app>"` and a short `label` (e.g. `label = "notifications"`).
@@ -707,7 +689,7 @@ Migration (first task of Phase 1):
 3. Split `settings.py` into `config/settings/{base,development,test,production}.py`. Keep the existing production validation and security block in `production.py`. Select the module with `DJANGO_SETTINGS_MODULE`, which replaces `DJANGO_ENV`.
 4. Move `notifications/` to `apps/notifications/`; drop the stub view; replace `api/notifications/` with `/api/v1/notifications/`.
 5. Replace `requirements.txt` with `requirements/{base,development,production}.txt`; pin `psycopg` and `python-decouple`; remove `channels` (no WebSockets in scope).
-6. Add `pytest.ini`, the `tests/` layer folders and `load_tests/` ([testing-strategy.md §4–5](testing-strategy.md#4-folder-structure)).
+6. Add `load_tests/`.
 
 ## 13. Configuration
 
@@ -737,8 +719,6 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection |
 | `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | `json` in production |
 | `PROMETHEUS_MULTIPROC_DIR` | `/tmp/prometheus` | Multi-process metrics |
-| `TEST_REDIS_URL` | `redis://localhost:6379` | Tests only: Redis for test databases 10–12 |
-| `E2E_BASE_URL` | unset | Tests only: base URL of the running stack; e2e tests skip when unset |
 
 ## 14. Observability
 
@@ -782,5 +762,5 @@ gunicorn and Celery prefork both run multiple processes, so `prometheus_client` 
 | D12 | SES `notification_id` message tag for webhook correlation | Correlates events even if the worker crashed before saving the message ID | Message ID only |
 | D13 | Retry and DLQ ownership in Celery; botocore retries disabled (`max_attempts=1`) | One visible retry layer; attempt counts stay accurate | Stacked botocore + Celery retries |
 | D14 | Celery over Django 6's built-in `django.tasks` | `django.tasks` ships no production worker backend; Celery provides routing, retries and beat | `django.tasks` |
-| D15 | pytest + pytest-django as the test foundation; real PostgreSQL, Redis and an embedded Celery worker for integration tests; Locust for load | One runner; tests exercise transactions, routing and serialization as they run in production | Django's test runner; SQLite; Celery eager mode; fakeredis |
+| D15 | Withdrawn on 2026-12-08 (user decision): no permanent test suite | — | — |
 | D16 | API timestamps in IST (`+05:30`, always with the offset), pinned by `apps.core.serializers.APIModelSerializer` (user decision, 2026-11-26) | The project and its users are in India; the offset keeps every value unambiguous | UTC with `Z` |

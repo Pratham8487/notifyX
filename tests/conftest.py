@@ -1,7 +1,5 @@
 """Shared pytest setup: layer markers, Redis isolation and common fixtures.
 
-The Celery pytest plugin arrives in Phase 2.
-
 Name clash: `api_client` is DRF's test client; NotifyX's APIClient model is `client_app`.
 """
 
@@ -83,7 +81,7 @@ def auth_client(api_client, client_app):
 
 @pytest.fixture
 def order_receipt_template(client_app):
-    """Version 1 of client_app's `order_receipt` template (testing-strategy.md §6)."""
+    """Version 1 of client_app's `order_receipt` template."""
     return EmailTemplateFactory(
         api_client=client_app,
         name="order_receipt",

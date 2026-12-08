@@ -1,4 +1,4 @@
-"""factory-boy factories (testing-strategy.md §6).
+"""factory-boy factories.
 
 Each factory is added with its model: NotificationAttempt and OutboxEvent (Phase 4) and
 ProviderEvent (Phase 5) come in their phases.

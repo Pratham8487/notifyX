@@ -3,7 +3,7 @@
 It remembers every message per notification, so a test can check that an email went out
 exactly once. One instance lives per process (registry.get_provider()); the `fake_provider`
 fixture resets it. Fault injection (latency, transient/permanent rates, timeouts) and the Redis
-send counter for separate worker processes arrive in Phase 4 (testing-strategy.md §11).
+send counter for separate worker processes arrive in Phase 4 (architecture.md §13).
 """
 
 import threading

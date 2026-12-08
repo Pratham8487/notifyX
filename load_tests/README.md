@@ -1,7 +1,7 @@
 # Load tests
 
-Locust scenarios for NotifyX arrive in Phase 6 (`locustfile.py`, scenarios 0 and A–D).
-See [testing-strategy.md §13](../documentation/testing-strategy.md).
+Locust scenarios for NotifyX arrive in Phase 6 (`locustfile.py`, scenarios 0 and A–D;
+see [phases.md](../documentation/phases.md), task 6.3).
 
 Rules:
 

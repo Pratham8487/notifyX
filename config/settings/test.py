@@ -1,4 +1,4 @@
-"""Test settings, selected by pytest.ini (testing-strategy.md §5.2).
+"""Test settings, selected by pytest.ini.
 
 Tests use a disposable PostgreSQL database, Redis logical databases 10-12, the fake email
 provider and dummy AWS credentials, so they can never reach real services.
@@ -44,7 +44,7 @@ CACHES = {
 }
 REDIS_OTP_URL = f"{TEST_REDIS_URL}/12"
 
-# Never eager: tasks are tested with mocks or a real embedded worker (testing-strategy.md §1).
+# Never eager (rules.md §3.2).
 CELERY_TASK_ALWAYS_EAGER = False
 
 

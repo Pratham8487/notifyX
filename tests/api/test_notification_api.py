@@ -1,8 +1,9 @@
-"""Notification API (PRD FR-2.1, 2.2, 2.4, 2.5; testing-strategy.md §8).
+"""Notification API (PRD FR-2.1, 2.2, 2.4, 2.5).
 
-POST creates, test-renders and (in Phase 1) sends synchronously: 202 with the real result,
-SENT or FAILED. GET detail and list are scoped to the caller, never echo `context`, and the
-list filters by status, kind, recipient and creation time.
+POST creates, test-renders and queues: 202 with status QUEUED, and the API never calls the
+provider. A Celery worker sends it later (services.deliver(), called directly here). GET detail
+and list are scoped to the caller, never echo `context`, and the list filters by status, kind,
+recipient and creation time.
 """
 
 import datetime as dt
@@ -14,6 +15,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.notifications.models import Notification
+from apps.notifications.services import deliver
 from apps.providers.base import PermanentProviderError
 from tests.factories import EmailTemplateFactory, NotificationFactory
 
@@ -54,6 +56,20 @@ def post(client, payload, **changes):
 
 
 @pytest.fixture
+def post_and_send(auth_client, django_capture_on_commit_callbacks):
+    """POST as the API does outside a test transaction (on_commit runs: the row is QUEUED and
+    the task goes to the test broker), then send it the way the worker does."""
+
+    def _post_and_send(payload):
+        with django_capture_on_commit_callbacks(execute=True):
+            created = post(auth_client, payload)
+        deliver(created.json()["id"])
+        return created
+
+    return _post_and_send
+
+
+@pytest.fixture
 def plain_template(client_app):
     """A template without variables, so any context renders."""
     return EmailTemplateFactory(
@@ -86,16 +102,18 @@ def listed_ids(response) -> list[str]:
 # --- POST: valid requests ----------------------------------------------------------------------
 
 
-def test_create_sends_and_returns_202_with_the_result(
+@pytest.mark.django_db(transaction=True)
+def test_create_queues_and_returns_202_without_sending(
     auth_client, order_receipt_template, notification_payload, fake_provider
 ):
+    """Real commits, as in production: on_commit runs during the request."""
     response = post(auth_client, notification_payload)
 
     assert response.status_code == 202
     body = response.json()
     assert body.keys() == {"id", "status", "kind", "created_at"}
-    assert (body["status"], body["kind"]) == ("SENT", "STANDARD")
-    assert fake_provider.sends_for(body["id"]) == 1
+    assert (body["status"], body["kind"]) == ("QUEUED", "STANDARD")
+    assert fake_provider.sends_for(body["id"]) == 0  # the API never calls the provider
     notification = Notification.objects.get(pk=body["id"])
     assert notification.template == order_receipt_template
     assert notification.priority == "NORMAL"
@@ -110,26 +128,25 @@ def test_create_requires_an_api_key(api_client, order_receipt_template, notifica
 
 
 def test_the_sent_email_is_the_rendered_template(
-    auth_client, order_receipt_template, notification_payload, fake_provider
+    post_and_send, order_receipt_template, notification_payload, fake_provider
 ):
-    created = post(auth_client, notification_payload).json()
+    created = post_and_send(notification_payload).json()
 
     [message] = fake_provider.messages_for(created["id"])
     assert (message.to, message.subject) == ("user@example.com", "Your order ORD-1001")
     assert message.text == "Hi John, you paid 2500."
 
 
-def test_a_failed_send_still_answers_202_and_get_shows_why(
-    auth_client, order_receipt_template, notification_payload, fake_provider, mocker
+def test_a_failed_send_shows_on_get_with_the_reason(
+    auth_client, post_and_send, order_receipt_template, notification_payload, fake_provider, mocker
 ):
-    """The notification was accepted and stored; only the send failed (decision 23)."""
+    """The notification was accepted and stored; only the send failed."""
     error = PermanentProviderError(code="smtp_recipient_refused")
     mocker.patch.object(fake_provider, "send", autospec=True, side_effect=error)
 
-    created = post(auth_client, notification_payload)
+    created = post_and_send(notification_payload)
 
     assert created.status_code == 202
-    assert created.json()["status"] == "FAILED"
     body = auth_client.get(detail_url(created.json()["id"])).json()
     assert (body["status"], body["last_error_code"]) == ("FAILED", "smtp_recipient_refused")
     assert body["failed_at"] is not None
@@ -300,9 +317,9 @@ def test_an_undefined_variable_is_a_template_error(
 
 
 def test_detail_returns_the_contract_fields(
-    auth_client, order_receipt_template, notification_payload, fake_provider
+    auth_client, post_and_send, order_receipt_template, notification_payload, fake_provider
 ):
-    created = post(auth_client, notification_payload).json()
+    created = post_and_send(notification_payload).json()
 
     response = auth_client.get(detail_url(created["id"]))
 

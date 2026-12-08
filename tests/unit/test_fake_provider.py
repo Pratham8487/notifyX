@@ -1,4 +1,4 @@
-"""FakeProvider: sends nothing, records every send per notification (testing-strategy.md §11).
+"""FakeProvider: sends nothing, records every send per notification.
 
 Fault injection (latency, transient/permanent rates, timeouts) arrives in Phase 4.
 """

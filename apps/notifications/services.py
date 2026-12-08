@@ -1,25 +1,31 @@
-"""Notifications: create, send, and change status (architecture.md §5.1, §6; PRD FR-2).
+"""Notifications: create, queue, send, and change status (architecture.md §5.1, §6; PRD FR-2).
 
-Every status change goes through transition() (rules.md golden rule 5). In Phase 1 the API
-sends synchronously with send_now(); from Phase 2 deliver() runs as the Celery task body.
+Every status change goes through transition() (rules.md golden rule 5). The API stores a
+notification and publishes it after the commit (publish()); a Celery worker then runs deliver()
+(tasks.py). The API never calls the email provider (rules.md golden rule 3).
 """
 
 import logging
 import time
 from collections.abc import Iterable
+from functools import partial
 from typing import Any
 from uuid import UUID
 
+from celery import current_app
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Now
+from kombu.exceptions import OperationalError as BrokerError
 
 from apps.clients.models import APIClient
 from apps.core.exceptions import InvalidTransition, NotFound, TemplateError
 from apps.core.validators import validate_recipient
 from apps.email_templates import services as template_services
 from apps.email_templates.rendering import render_email
+from apps.notifications import routing
 from apps.notifications.enums import TRANSITIONS, Kind, Priority, Status
 from apps.notifications.models import Notification
 from apps.providers.base import EmailMessage, ProviderError
@@ -44,15 +50,17 @@ def create_notification(
     context: dict[str, Any] | None = None,
     priority: str = Priority.NORMAL,
 ) -> Notification:
-    """Validate, test-render and store a new PENDING notification for `api_client`.
+    """Validate, test-render and store a new PENDING notification, then queue it after commit.
 
     The client's latest active version of `template_name` is pinned on the row. The render
     only proves that the context is complete and safe; the email is rendered again from the
     pinned version when it is sent.
 
-    Side effect: one INSERT. Raises ValidationError (on "recipient") or TemplateError
-    (unknown template, undefined variable, sandbox violation); nothing is stored then.
-    Never logs the recipient or the context.
+    Side effects: one INSERT, and publish() registered with transaction.on_commit. Outside a
+    transaction (the API) it runs at once, so the row is QUEUED when this returns; inside one
+    it runs only if that transaction commits. Raises ValidationError (on "recipient") or
+    TemplateError (unknown template, undefined variable, sandbox violation); nothing is stored
+    then. Never logs the recipient or the context.
     """
     context = {} if context is None else context
     try:
@@ -85,7 +93,40 @@ def create_notification(
             "template_version": template.version,
         },
     )
+    # Only plain values reach the callback, never the model instance.
+    transaction.on_commit(
+        partial(publish, notification.id, kind=notification.kind, priority=notification.priority)
+    )
     return notification
+
+
+def publish(notification_id: UUID | str, *, kind: str, priority: str) -> bool:
+    """Queue a PENDING notification: PENDING -> QUEUED, then send its task to the broker.
+
+    Runs from transaction.on_commit, so a worker can read the committed row. The status changes
+    first: a worker that takes the task at once already finds the row QUEUED (publishing first
+    would let it see PENDING, skip the row and leave it QUEUED for good). The task carries the
+    ID only. The queue follows the kind, never client input (PRD FR-5.3); a standard email's
+    priority orders it inside the bulk queue (FR-2.7).
+
+    Returns True when the task was sent. False when the row wasn't PENDING (nothing is sent),
+    or when the broker refused the message: then a WARNING is logged and the row stays QUEUED
+    without a task, the known gap the Phase 4 outbox closes. Never raises a broker error
+    (rules.md §7.4). Side effects: one conditional UPDATE, one broker publish (network), logs
+    with IDs only.
+    """
+    if not transition(notification_id, Status.QUEUED, allowed_from=[Status.PENDING]):
+        return False
+    task_name = routing.TASK_FOR_KIND[kind]
+    options = {"priority": routing.BROKER_PRIORITY[priority]} if kind == Kind.STANDARD else {}
+    log = {"notification_id": str(notification_id), "task": task_name}
+    try:
+        current_app.send_task(task_name, args=[str(notification_id)], **options)
+    except BrokerError as exc:
+        logger.warning("notification_publish_failed", extra={**log, "error": type(exc).__name__})
+        return False
+    logger.info("notification_queued", extra=log)
+    return True
 
 
 def transition(
@@ -129,22 +170,12 @@ def transition(
     return changed == 1
 
 
-def send_now(notification_id: UUID | str) -> None:
-    """Phase 1 only: queue a PENDING notification and deliver it within the request.
-
-    Stands in for the outbox publish of Phase 2, which moves PENDING -> QUEUED and hands
-    deliver() to a Celery worker. Side effects: one conditional UPDATE, then all of
-    deliver()'s. A notification that is not PENDING is left alone.
-    """
-    if transition(notification_id, Status.QUEUED, allowed_from=[Status.PENDING]):
-        deliver(notification_id)
-
-
 def deliver(notification_id: UUID | str) -> None:
     """Render and send one QUEUED notification, then mark it SENT or FAILED.
 
-    Idempotent (rules.md golden rule 6): it first claims the row, QUEUED -> PROCESSING with
-    attempt_count + 1. A row that isn't QUEUED (already handled, or unknown) is left alone.
+    The body of the Celery tasks (tasks.py). Idempotent (rules.md golden rule 6): it first
+    claims the row, QUEUED -> PROCESSING with attempt_count + 1, so a duplicate task or a row
+    that isn't QUEUED (already handled, or unknown) is left alone.
 
     Side effects: conditional UPDATEs on the row, never inside a transaction (rules.md §5);
     one provider.send(), a network call for SMTP; logs with IDs, the provider and the error
