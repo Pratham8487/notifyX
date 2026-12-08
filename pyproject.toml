@@ -1,5 +1,5 @@
 # Ruff (lint + format) and coverage configuration.
-# pytest is configured only in pytest.ini (rules.md §10).
+# pytest is configured only in pytest.ini.
 
 [tool.ruff]
 line-length = 100

@@ -179,7 +179,7 @@ def deliver(notification_id: UUID | str) -> None:
 
     Side effects: conditional UPDATEs on the row, never inside a transaction (rules.md §5);
     one provider.send(), a network call for SMTP; logs with IDs, the provider and the error
-    code only. In Phase 1 every failure is final and stored as last_error_code: a provider
+    code only. Until Phase 4 every failure is final and stored as last_error_code: a provider
     error keeps its code, a template that no longer renders is "template_error", anything
     else is "unhandled_error" (logged with its traceback). Phase 4 retries transient errors.
     A failed send never raises; database errors do.

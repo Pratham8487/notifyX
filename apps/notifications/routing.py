@@ -4,10 +4,12 @@ NotifyX picks the queue from the notification kind, never from client input (PRD
 OTP emails go to `otp`, every other email to `bulk`, housekeeping to `maintenance`
 (architecture.md §9). A client's `priority` only orders messages inside `bulk` (FR-2.7).
 
-config/settings/base.py reads this module while the settings load, so it imports only kombu:
-no models and no enums. The enum values below are spelled out; tests check they match.
+config/settings/base.py reads this module while the settings load, so it imports only kombu
+at the top: no models and no enums. The enum values below are spelled out, and
+check_matches_enums() (run at startup by NotificationsConfig.ready()) makes sure they match.
 """
 
+from django.core.exceptions import ImproperlyConfigured
 from kombu import Exchange, Queue
 
 OTP_QUEUE = "otp"
@@ -44,3 +46,22 @@ BROKER_PRIORITY = {  # enums.Priority values
     "NORMAL": 3,
     "LOW": 6,
 }
+
+
+def check_matches_enums() -> None:
+    """Refuse to start if a Kind has no task or a Priority has no broker priority.
+
+    Without this, a new enum value would fail only inside publish(), after the notification
+    was committed. Raises ImproperlyConfigured; no side effects.
+    """
+    from apps.notifications.enums import Kind, Priority  # not at the top: see the docstring
+
+    if set(TASK_FOR_KIND) != set(Kind.values):
+        raise ImproperlyConfigured(
+            f"routing.TASK_FOR_KIND {sorted(TASK_FOR_KIND)} must match Kind {sorted(Kind.values)}."
+        )
+    if set(BROKER_PRIORITY) != set(Priority.values):
+        raise ImproperlyConfigured(
+            f"routing.BROKER_PRIORITY {sorted(BROKER_PRIORITY)} must match Priority "
+            f"{sorted(Priority.values)}."
+        )

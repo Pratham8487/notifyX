@@ -6,8 +6,11 @@ for example:
 
     celery -A config worker -Q otp -n otp@%h --prefetch-multiplier=1
 
-On Windows, run workers in Docker (rules.md §12): use `python -m celery`, and
-`--pool=solo` only for debugging one task.
+Without DJANGO_SETTINGS_MODULE a worker loads production settings (below). The compose workers
+set config.settings.development; so must a worker started by hand.
+
+On Windows, run workers in Docker (rules.md §11). For debugging one task natively:
+DJANGO_SETTINGS_MODULE=config.settings.development python -m celery -A config worker -P solo
 """
 
 import os

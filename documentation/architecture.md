@@ -22,7 +22,7 @@ This document describes **how NotifyX works**: components, request flows, data m
 
 ## 2. Tech stack
 
-Versions marked *installed* come from the current `requirements.txt`; the rest are pinned when first added (see [rules.md §3](rules.md#3-tech-stack-use-and-avoid)).
+Exact versions are pinned in `requirements/*.txt` when a package is first added (see [rules.md §3](rules.md#3-tech-stack-use-and-avoid)).
 
 | Layer | Technology | Version | Purpose |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Versions marked *installed* come from the current `requirements.txt`; the rest a
 | Web framework | Django | 6.0.x *(installed 6.0.1)* | ORM, admin, migrations, settings |
 | REST API | Django REST Framework | 3.18.x *(installed)* | Serializers, auth, throttling, views |
 | Database | PostgreSQL | 17 | Notifications, templates, attempts, outbox, provider events |
-| DB driver | psycopg 3 | pin on restructure | PostgreSQL adapter |
+| DB driver | psycopg 3 | 3.3.x *(installed)* | PostgreSQL adapter |
 | Broker | Redis | 7.4+ | Celery broker (db 0) |
 | Cache / OTP store | Redis | same instance | Throttling (db 1), OTP challenges (db 2) |
 | Task queue | Celery | 5.7.x *(installed)* | Asynchronous delivery, retries, beat |
@@ -114,6 +114,8 @@ flowchart TD
 ## 5. Request flows
 
 ### 5.1 Standard notification (receipt, newsletter, password reset)
+
+The target flow. Phase 2 builds it without the outbox event, the relay and the attempt row (Phase 4) and without throttling and the `Idempotency-Key` (Phases 3 and 4).
 
 ```mermaid
 sequenceDiagram
@@ -451,8 +453,9 @@ Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notif
 | `task_publish_retry` | `False` | A POST never waits on a down broker (about 4 s on Windows, one connection attempt); the outbox relay publishes again (Phase 4) |
 | `broker_transport_options.visibility_timeout` | `3600` | > max retry countdown (600 s) |
 | `task_soft_time_limit` / `task_time_limit` | `25` / `30` s | Bound provider calls; also defines the `PROCESSING` lease (60 s) |
-| `worker_send_task_events` / `task_send_sent_event` | `True` | Required by celery-exporter |
-| `beat_schedule` | static, in settings | No database scheduler |
+| `worker_send_task_events` / `task_send_sent_event` | `True` (from Phase 5) | Required by celery-exporter |
+| `beat_schedule` | static, in settings (from Phase 4) | No database scheduler |
+| `worker_redirect_stdouts` | `False` | Worker stdout stays stdout: `ConsoleProvider` output never becomes log records (rules §8) |
 
 **Outbox relay loop.** Poll every `OUTBOX_POLL_INTERVAL_SECONDS` (default 1 s) when idle, or immediately again after a full batch:
 
@@ -579,7 +582,8 @@ notifyX/                                   # repository root
 ├── .env.example                           # every setting, no real secrets
 ├── .gitignore
 ├── .pre-commit-config.yaml
-├── Dockerfile                             # multi-stage, non-root (Phase 6)
+├── Dockerfile                             # non-root; development worker image since Phase 2, multi-stage with gunicorn in Phase 6
+├── .dockerignore                          # keeps .env, .venv, .git, docs and tests out of the image
 ├── docker-compose.yml                     # full local stack
 ├── requirements/
 │   ├── base.txt                           # runtime deps, exact pins
@@ -601,7 +605,7 @@ notifyX/                                   # repository root
 │   ├── core/                              # shared building blocks (no models of its own beyond abstracts)
 │   │   ├── models.py                      # TimeStampedModel, UUIDModel (abstract)
 │   │   ├── exceptions.py                  # NotifyXError hierarchy + DRF exception handler
-│   │   ├── logging.py                     # structlog setup + redaction processors
+│   │   ├── logging.py                     # interim key=value formatter (Phase 2); structlog + redaction processors (Phase 5)
 │   │   ├── middleware.py                  # request-id middleware
 │   │   ├── pagination.py                  # cursor pagination defaults
 │   │   ├── viewsets.py                    # ClientScopedViewSet (tenant filtering)
@@ -629,7 +633,7 @@ notifyX/                                   # repository root
 │   │   ├── models.py                      # Notification, NotificationAttempt, OutboxEvent, DeadLetter
 │   │   ├── enums.py                       # Status, Kind, Priority, transition table
 │   │   ├── routing.py                     # queue names, task routes, priority mapping
-│   │   ├── services.py                    # create_notification, transition, deliver, replay (+ send_now, Phase 1 only)
+│   │   ├── services.py                    # create_notification, publish, transition, deliver, replay
 │   │   ├── outbox.py                      # enqueue_event, publish_event, relay loop
 │   │   ├── tasks.py                       # send_email, send_otp_email, maintenance tasks
 │   │   ├── retry.py                       # calculate_retry_delay(kind, retry_number)
@@ -657,6 +661,7 @@ notifyX/                                   # repository root
 │       └── serializers.py · views.py · urls.py
 ├── load_tests/
 │   ├── locustfile.py                      # Phase 6 load scenarios 0, A–D
+│   ├── isolation_check.py                 # Phase 2 isolation check (1,000 bulk + 10 OTP)
 │   └── README.md
 ├── docker/
 │   ├── entrypoint.sh
@@ -716,13 +721,17 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR` | `60`, `5` | OTP rate limits |
 | `EMAIL_MAX_RETRIES`, `OTP_MAX_RETRIES`, `RETRY_BACKOFF_MAX_SECONDS` | `5`, `3`, `600` | Retry policy |
 | `OUTBOX_POLL_INTERVAL_SECONDS`, `OUTBOX_BATCH_SIZE` | `1`, `100` | Relay |
+| `WORKER_OTP_CONCURRENCY`, `WORKER_BULK_CONCURRENCY` | `4`, `8` | Processes per worker container; read by `docker-compose.yml`, not Django |
+| `WORKER_EMAIL_PROVIDER` | `smtp` | Provider of the worker containers (`fake` for the isolation check); read by `docker-compose.yml` |
 | `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection |
-| `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | `json` in production |
+| `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | Level of NotifyX's own loggers (since Phase 2); `LOG_FORMAT` (`json` in production) arrives with structlog in Phase 5 |
 | `PROMETHEUS_MULTIPROC_DIR` | `/tmp/prometheus` | Multi-process metrics |
 
 ## 14. Observability
 
-**Logs:** structlog renders JSON in production and colored console output in development. Every line carries `timestamp`, `level`, `event`, `request_id`, plus `client_id`, `notification_id`, `task_id`, `attempt` and `queue` where they apply. Celery signal handlers bind task context. A redaction processor masks known-sensitive keys as a safety net (see [rules.md §8](rules.md#8-logging-rules)).
+**Logs (until Phase 5):** NotifyX's `apps.*` loggers print `timestamp level logger event` followed by their fields as `key=value` (`apps.core.logging.KeyValueFormatter`), in the API and in the workers.
+
+**Logs (from Phase 5):** structlog renders JSON in production and colored console output in development. Every line carries `timestamp`, `level`, `event`, `request_id`, plus `client_id`, `notification_id`, `task_id`, `attempt` and `queue` where they apply. Celery signal handlers bind task context. A redaction processor masks known-sensitive keys as a safety net (see [rules.md §8](rules.md#8-logging-rules)).
 
 **Metrics** (prefix `notifyx_`):
 

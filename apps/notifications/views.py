@@ -4,7 +4,8 @@
     GET  /api/v1/notifications/        my notifications, newest first, filtered    200
     GET  /api/v1/notifications/{id}/   one notification's status                   200
 
-POST answers before the email goes out: the 202 says QUEUED, and a Celery worker sends it
+POST answers before the email goes out: the 202 carries the status at that moment, normally
+QUEUED (a fast worker may already have moved it on), and a Celery worker sends it
 (services.publish, tasks.py). GET shows the result later: SENT, or FAILED with the reason in
 last_error_code.
 

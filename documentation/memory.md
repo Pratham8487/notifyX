@@ -4,7 +4,7 @@
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
 | **Last updated** | 2026-12-08 |
-| **Last repository scan** | 2026-12-08 12:56 IST (start of the "start 2.3" request: no manual file changes) |
+| **Last repository scan** | 2026-12-08 18:02 IST (start of the "logging option b" request: no manual file changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -16,17 +16,17 @@
 
 | Item | State |
 |---|---|
-| Stage | Implementation; **Phase 1 complete (2026-12-04)**; Phase 2 in progress |
-| Active phase | Phase 2, asynchronous processing (Celery, option A of item 30). 2.1 Redis/Celery setup, 2.2 queues/routing and 2.3 tasks/async flow done 2026-12-08. Next: 2.4 dedicated workers, after item 36 |
-| Phase progress | Phase 1 ✅ Done; Phase 2 🟨 In progress; phases 3–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `send_now()`/`deliver()` and `/api/v1/notifications/` (POST sends synchronously and answers 202 with `SENT`/`FAILED`, GET list with filters, GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider`, `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. Phase 2 so far: `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`), `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities), `apps/notifications/retry.py` (startup check, run from `NotificationsConfig.ready()`), `docker/redis/redis.conf`, `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`), `services.publish()` (PENDING → QUEUED, then `send_task`; registered with `on_commit` by `create_notification()`). **POST is asynchronous:** it answers 202 `QUEUED` and never calls the provider; `send_now()` is gone |
+| Stage | Implementation; **Phase 1 complete (2026-12-04)**; **Phase 2 complete (2026-12-08)** |
+| Active phase | Phase 2 ✅ done 2026-12-08 (before the user's 19:00 IST deadline): tasks 2.1 to 2.5 and acceptance criteria 1 to 4, evidence in [phases.md](phases.md#phase-2--asynchronous-processing). Next: Phase 3, secure OTP service, not started (needs the user's go-ahead) |
+| Phase progress | Phases 1 and 2 ✅ Done; phases 3–6 ⬜ Not started ([phases.md](phases.md#progress)) |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `publish()`, `deliver()`, the Celery tasks and `/api/v1/notifications/` (POST stores and queues, answers 202 with the status at that moment, normally `QUEUED`, and never calls the provider; GET list with filters; GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider` (with `FAKE_PROVIDER_LATENCY_MS`), `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. **Phase 2:** `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`); `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities, `check_matches_enums()`); `apps/notifications/retry.py` (retry cap check); both checks run in `NotificationsConfig.ready()`; `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`); `docker/redis/redis.conf`. **Workers run in Docker:** `worker-otp` (queue `otp`, concurrency 4, prefetch 1) and `worker-bulk` (`bulk,maintenance`, concurrency 8, prefetch multiplier 4), image `notifyx-app:dev` from `Dockerfile`, stop grace 40 s. `load_tests/isolation_check.py` for the 2.5 check. **Logging (interim):** `apps.*` loggers print the event plus its fields as key=value (`apps/core/logging.py`, `LOGGING` in base.py, `LOG_LEVEL`), in the API and the workers; structlog replaces it in Phase 5 |
 | Tests | **Test files are temporary** (rules.md golden rule 8, 2026-12-08): run, deleted and reported within the request that made them. The Phase 1 suite in `tests/` stays (item 33, user decision): 608 tests after 2.3 (the 4 `send_now` cases were removed with the function; 7 tests updated to the async flow), all passing. Run it with `python -m pytest` (`pytest.exe` is blocked by Smart App Control); it needs Redis |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | Item 36 (an app image for the 2.4 worker containers) and item 37 (fake provider latency for acceptance 1 and 2.5). Commit 2.1 to 2.3 with their own git. Item 29 (not blocking) |
+| Waiting on the user | **The user commits Phase 2 themselves** (they said they will commit manually; the assistant runs no git). Item 41 (local ports, not answered). A go-ahead for Phase 3. Item 39 (per-task DB reconnect; before the Phase 6 benchmarks). Item 29 (not blocking) |
 
 ## 2. Repository snapshot
 
-As of the scan on 2026-11-20 11:51 IST, after task 1.1 (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`).
+Kept up to date with each request; last checked against the real tree on 2026-12-08 during the Phase 2 recheck (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.coverage`).
 
 ```text
 notifyX/                              # repository root (contains .git)
@@ -34,8 +34,10 @@ notifyX/                              # repository root (contains .git)
 ├── .gitignore                        # + .ruff_cache/, .pytest_cache/, .coverage, htmlcov/
 ├── .pre-commit-config.yaml           # pre-commit-hooks v6.0.0 + ruff-pre-commit v0.17.6
 ├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
-├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1
+├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS
 ├── docker/redis/redis.conf           # task 2.1: maxmemory-policy noeviction, appendonly yes, appendfsync everysec, dir /data
+├── Dockerfile                        # task 2.4: python:3.14-slim (3.14.10), requirements/production.txt, non-root user notifyx; dev worker image notifyx-app:dev
+├── .dockerignore                     # task 2.4: .env, .git, .venv, caches, documentation/, tests/, load_tests/ stay out of the image
 ├── manage.py                         # default config.settings.development
 ├── pytest.ini                        # config.settings.test, strict markers, layer markers
 ├── pyproject.toml                    # ruff (line 100, S rules, docs excluded; tests ignore S101/S105/S106) + coverage
@@ -47,7 +49,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── phases.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8)
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
@@ -57,9 +59,9 @@ notifyX/                              # repository root (contains .git)
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
-│       ├── base.py                   # shared; reads env via decouple; rest_framework, django_filters + apps.*; REST_FRAMEWORK (JSON only, handler, pagination, DjangoFilterBackend); RequestIDMiddleware first; CELERY_* block + RETRY_BACKOFF_MAX_SECONDS (task 2.1), imports apps.notifications.routing
+│       ├── base.py                   # shared; reads env via decouple; rest_framework, django_filters + apps.*; REST_FRAMEWORK (JSON only, handler, pagination, DjangoFilterBackend); RequestIDMiddleware first; CELERY_* block + RETRY_BACKOFF_MAX_SECONDS (task 2.1), imports apps.notifications.routing; FAKE_PROVIDER_LATENCY_MS (2.5); CELERY_WORKER_REDIRECT_STDOUTS False (recheck); LOG_LEVEL + LOGGING: KeyValueFormatter on the `apps` logger, propagate False (item 40)
 │       ├── development.py            # DEBUG default True
-│       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider, dummy AWS env, OTP TTL 5 s
+│       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider (latency 0), dummy AWS env, OTP TTL 5 s; LOGGING: `apps` logger without handlers, propagates to root for caplog
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
@@ -87,25 +89,26 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── validators.py             # validate_recipient(), MAX_EMAIL_LENGTH = 254
 │   │   ├── serializers.py            # api_time_zone(), APIDateTimeField, APIModelSerializer (API timestamps in IST, +05:30)
 │   │   ├── parsers.py                # SafeJSONParser: DRF JSONParser + 32-level nesting limit (deep JSON was a 500)
-│   │   └── views.py                  # not_found / server_error (JSON envelope)
+│   │   ├── views.py                  # not_found / server_error (JSON envelope)
+│   │   └── logging.py                # item 40: KeyValueFormatter (message + extras as key=value, line breaks escaped); interim until structlog (Phase 5)
 │   ├── providers/                    # task 1.7 (startapp); name apps.providers, label providers; no models yet
 │   │   ├── base.py                   # EmailMessage (repr hides PII), SendResult, EmailProvider protocol, ProviderError → Transient/Permanent (.code)
-│   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; no fault injection yet (Phase 4)
+│   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; waits FAKE_PROVIDER_LATENCY_MS per send (2.5); failure injection in Phase 4
 │   │   ├── console.py                # ConsoleProvider: writes the MIME email to stdout (not logging)
 │   │   ├── smtp.py                   # SMTPProvider (EmailMultiAlternatives + get_connection), build_email, new_message_id, classify_smtp_error
 │   │   ├── registry.py               # get_provider(): one instance per name; unknown or ses → ImproperlyConfigured
 │   │   ├── models.py · admin.py · views.py   # one-line placeholders (ProviderEvent and the webhook come in Phase 5)
 │   │   └── migrations/__init__.py
 │   └── notifications/                # task 1.6; name apps.notifications, label notifications
-│       ├── apps.py                   # ready() runs retry.check_retry_cap() (task 2.1)
+│       ├── apps.py                   # ready() runs retry.check_retry_cap() (task 2.1) and routing.check_matches_enums() (Phase 2 recheck)
 │       ├── enums.py                  # Status (8), Kind, Priority; TRANSITIONS table; can_transition()
-│       ├── routing.py                # task 2.2: queue/task names, TASK_QUEUES (own direct exchange each), TASK_ROUTES, TASK_FOR_KIND, PRIORITY_STEPS [0,3,6], BROKER_PRIORITY; imports only kombu
+│       ├── routing.py                # task 2.2: queue/task names, TASK_QUEUES (own direct exchange each), TASK_ROUTES, TASK_FOR_KIND, PRIORITY_STEPS [0,3,6], BROKER_PRIORITY; check_matches_enums(); imports only kombu and django.core.exceptions at the top
 │       ├── retry.py                  # task 2.1: check_retry_cap() (calculate_retry_delay in Phase 4)
 │       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs)
 │       ├── services.py               # create_notification() (+ on_commit publish), publish(), transition(), deliver(); send_now() removed in 2.3
 │       ├── tasks.py                  # task 2.3: send_email (bulk), send_otp_email (otp, Phase 3 stub); both call services.deliver()
 │       ├── serializers.py            # create input (32 KB / no-NUL context), 202 shape, detail/list shape (no context)
-│       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = UTC
+│       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = IST (changed 2026-11-26)
 │       ├── views.py (NotificationViewSet; POST stores and queues, answers QUEUED) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only)
 │       └── migrations/0001_create_notification.py
 ├── tests/
@@ -118,8 +121,9 @@ notifyX/                              # repository root (contains .git)
 │   ├── api/                          # test_authentication.py, test_template_api.py, test_notification_api.py, test_json_limits.py, test_api_docs.py (Redis guard active)
 │   ├── security/                     # test_template_sandbox.py, test_api_permissions.py (cross-tenant 404s: templates and notifications), test_delivery_privacy.py
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
-│   └── integration/ · security/ · reliability/ · e2e/   # __init__.py only
-├── load_tests/README.md              # Locust arrives in Phase 6
+│   └── reliability/ · e2e/           # __init__.py only
+├── load_tests/README.md              # Locust arrives in Phase 6; how to run the isolation check
+├── load_tests/isolation_check.py     # task 2.5: 1,000 bulk + 10 OTP-kind emails on the dev stack, prints OTP queue wait and the bulk backlog; DEBUG only
 └── .env                              # created by the user from .env.example (gitignored; never read)
 ```
 
@@ -132,7 +136,7 @@ The old `notifyX/` project folder no longer exists (the user deleted it, with th
 | 1. Move the project to the repo root; `.venv/` at root | ✅ (`.env` still to be moved by the user) |
 | 2. Rename `notifyX/notifyX/` → `config/` | ✅ |
 | 3. Split settings into `base` / `development` / `test` / `production` | ✅ `DJANGO_ENV` replaced by `DJANGO_SETTINGS_MODULE` |
-| 4. Move the app to `apps/notifications/`; `/api/v1/notifications/` route | ✅ Stub view and `app_name = "myapp"` removed; namespace `notifications`, no routes yet |
+| 4. Move the app to `apps/notifications/`; `/api/v1/notifications/` route | ✅ Stub view and `app_name = "myapp"` removed; namespace `notifications` (its routes arrived with task 1.6) |
 | 5. Split requirements; pin versions; remove `channels` | ✅ |
 | 6. `pytest.ini`, `tests/` layer folders, `load_tests/` | ✅ Task 1.2 |
 
@@ -223,6 +227,12 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-12-08 | **Response style rule** (user's pasted table). Every response: get to the point, simple words, Hinglish in chat, English in every repo file, short pieces, bullets or tables, spacing between lines, no em-dashes. New work-log headings use a colon instead of an em-dash | rules.md golden rule 13, §2.7 |
 | 2026-12-08 | **Test files are temporary; no testing rules in the docs** (user: "saari md files mei se test ki files and uske rules delete kardo and kahi bhi rules nahi likhne hai", plus a new rule). New rules.md golden rule 8: an AI assistant may create test files during a request, then runs them, deletes them before the request ends, and shows their output in the chat. `testing-strategy.md` deleted; testing rules and test-file references removed from rules.md, prd.md (FR-9.4 and NFR-Q1 to Q5 removed, FR-9.5 CI without tests), architecture.md (D15 withdrawn) and phases.md. Kept: Locust load tests and benchmarks (item 34), the read-only overview, memory.md history, and Phase 1 done-task lines that describe files still in the repo | rules.md, prd.md, architecture.md, phases.md |
 | 2026-12-08 | **Phase 2 keeps Celery** (item 30 answered "option A"): no in-process threads, no PostgreSQL queue. prd.md, architecture.md and rules.md stay as they are | this file §4 item 30 |
+| 2026-12-08 | **Interim key=value logging** (item 40, user chose (b)). `apps/core/logging.py` `KeyValueFormatter` appends every `extra` field as `key=value` after the message (call order kept; `\r`/`\n` escaped so a value can't forge a line; traceback after the line; the record is not changed). base.py `LOGGING`: handler on the `apps` logger only, level `LOG_LEVEL` (default INFO, in `.env.example`; already listed in architecture §13), `propagate: False` (Celery's root handler would print each line twice in workers), `disable_existing_loggers: False`. test.py keeps the old behaviour: `apps` without handlers, propagating to root for caplog. structlog (Phase 5) replaces it | apps/core/logging.py, config/settings, .env.example, architecture §12.1/§13/§14, phases.md |
+| 2026-12-08 | **Phase 2 recheck fixes** (user: "recheck Phase 2 with the docs"; an independent reviewer agent found no missing Phase 2 requirement). Code: `CELERY_WORKER_REDIRECT_STDOUTS = False` (Celery otherwise turns a worker's stdout, including `ConsoleProvider` emails, into WARNING log records; rules §8); `routing.check_matches_enums()` run in `ready()` (a Kind or Priority without a mapping would otherwise fail inside `publish()` after the commit); compose workers get empty `SMTP_USER`/`SMTP_PASSWORD` (Mailpit takes no login) and `stop_grace_period: 40s` (Docker's 10 s default would kill a send inside the 30 s task limit). Docs: Phase 2 known gaps listed in full (Redis down at `on_commit`, DB error at the claim, worker death or hard limit mid-send) with the `?status=` workaround; architecture §5.1 phase note, §9 events (Phase 5) and beat (Phase 4) marked, `worker_redirect_stdouts` row, §12.1 `services.py` and `isolation_check.py`; stale text fixed in `config/celery.py` (rules §11, settings default), `.env.example`, `registry.py` (task 4.5), `services.py`, `views.py`, `rendering.py`, rules §3.2/§11, `pyproject.toml`, `pytest.ini`, `development.txt`; Phase 4 tasks 4.2 (claim) and 4.6 (latency) marked as already done; "What this phase demonstrates" no longer claims the Phase 6 comparison | config/, apps/, docker-compose.yml, docs |
+| 2026-12-08 | **Fake provider latency and the isolation check** (item 37, user: "go ahead"). `FakeProvider.send()` sleeps `FAKE_PROVIDER_LATENCY_MS` (read per send, outside the lock; default 100, 0 in tests). The workers' provider is switchable in compose (`WORKER_EMAIL_PROVIDER`, default `smtp`; `FAKE_PROVIDER_LATENCY_MS`). The 2.5 script lives in `load_tests/` (kept out of the image by `.dockerignore`), uses a dedicated dev client `isolation-check`, writes OTP-kind rows directly (the OTP endpoint is Phase 3) and refuses to run without DEBUG. **Phase 2 marked done**; Flower stays deferred (not a checkbox) | apps/providers/fake.py, config/settings/base.py, docker-compose.yml, load_tests/ |
+| 2026-12-08 | **Queue dashboard deferred** (item 38): the user wants one, but only after every phase is done ("baad mei sochenge"). No Flower or other dashboard until then | this file §4 item 38 |
+| 2026-12-08 | **Task 2.4 decisions** (item 36 answered "a"). A development `Dockerfile` now (python:3.14-slim, `requirements/production.txt`, non-root, no gunicorn), to become the Phase 6 multi-stage image; `.dockerignore` keeps `.env` and tests out. The workers use the host's PostgreSQL through `host.docker.internal` (the development database, shared with the native API), Redis and Mailpit by service name; `env_file: .env` with Docker overrides. Concurrency from `WORKER_OTP_CONCURRENCY`/`WORKER_BULK_CONCURRENCY` (4/8, compose-only, in `.env.example` and architecture §13). `restart: unless-stopped`. Flower (optional) not added: item 38 | Dockerfile, .dockerignore, docker-compose.yml |
+| 2026-12-08 | **`packaging==26.3` moved from development.txt to base.txt.** kombu's `redis` extra requires it (exact pin) and its Redis transport imports it; the production install lacked it, so the first worker containers crashed with `ModuleNotFoundError: packaging`. Locally it came with pre-commit. Same package and version, no new dependency (like PyYAML in 1.8) | requirements/ |
 | 2026-12-08 | **Task 2.3 decisions** (user: "Go with your proposals", items 32 and 35). `publish()` writes `PENDING → QUEUED` first, then sends the task, so a fast worker never finds the row `PENDING`; on a broker error it logs WARNING `notification_publish_failed` (IDs and the error class only) and leaves the row `QUEUED` without a task (Phase 2 known gap, closed by the Phase 4 outbox). `CELERY_TASK_PUBLISH_RETRY = False`: measured 4.2 s to fail against a dead port on Windows (`localhost` tries ::1 and 127.0.0.1 at 2 s each). The task carries the ID only; queue from `routing.TASK_FOR_KIND[kind]`; priority only for STANDARD. `create_notification()` registers publish with `transaction.on_commit` (plain values only). Kept Phase 1 tests updated to the async flow; the `send_now` tests removed. architecture.md §5.1, §6, §9 and §10 example updated | apps/notifications/, config/settings/base.py, architecture.md |
 | 2026-12-08 | **Findings during 2.3.** Celery autodiscovery is lazy: `tasks.py` is imported when a worker starts, not by the API (it publishes by name). An embedded test worker sets the root log level to ERROR in the test process, so a temporary worker check must restore logging. redis-py 8 defaults to 10 retries: a plain `ping()` to a dead port took 48.6 s, so the Phase 3 Redis client (`apps/core/redis.py`) needs its own retry setting | this file |
 | 2026-12-08 | **Task 2.1/2.2 details.** Celery app name `notifyx`; `config/celery.py` defaults to `config.settings.production`, like `wsgi.py` (a server process); development sets it explicitly. Settings: JSON only, `task_ignore_result`, `result_backend` None, `acks_late`, `reject_on_worker_lost`, soft/hard limits 25/30 s, `broker_connection_retry_on_startup`; transport options `visibility_timeout` 3600, `socket_timeout`/`socket_connect_timeout` 2 s (rules §7.4), `priority_steps` [0, 3, 6]. Task events (`worker_send_task_events`) wait for Phase 5 and `beat_schedule` for Phase 4. Queues: each has its own direct exchange with routing key = name; default queue `bulk`; `task_create_missing_queues` off. Priorities: HIGH 0, NORMAL 3, LOW 6 (Redis serves 0 first; verified with real Redis). `routing.py` imports only kombu, because `base.py` imports it while settings load. `RETRY_BACKOFF_MAX_SECONDS` (600) added now for the startup check, which runs in `NotificationsConfig.ready()`. No new dependency | config/, apps/notifications/, docker/redis/redis.conf, .env.example |
@@ -291,8 +301,15 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 31. ~~**The four new test files** (`tests/unit/test_celery_app.py`, `test_routing.py`, `test_retry_settings.py`, `tests/integration/test_queue_routing.py`). The user asked why they were created. Reason: rules.md golden rule 8, §2.1 and §10 (TDD, test first) are unchanged; the 2026-12-08 request removed only the per-phase test lists from phases.md, and whether to relax TDD too was left open (next steps item 4). Options: (a) keep them and keep TDD; (b) delete them and drop the TDD rule, which needs edits to rules.md, testing-strategy.md and prd.md (FR-9.4, NFR-Q1 to Q5), all ask-first. Nothing deleted until the user answers.~~ Answered 2026-12-08: delete them and remove every testing rule; the files were run once (31 passed) and deleted. See §3.
 33. ~~**The Phase 1 test suite and its setup.** Still in the repo: `tests/` (612 tests; four of them still name `testing-strategy.md` in docstrings), `pytest.ini`, `config/settings/test.py` (with `tests.testapp`), the pytest packages in `requirements/development.txt`, the coverage settings in `pyproject.toml`, and phases.md Phase 1 lines 47, 50 and 51 that mention them. The user asked only for the md files and the four Phase 2 files, so these stay until they decide: (a) keep them as they are; (b) delete them all (ask-first: deletion, dependencies).~~ Answered 2026-12-08: keep them; Phase 1 tests are not deleted.
 34. ~~**Locust load tests (Phase 6).** Kept in prd.md, architecture.md, phases.md 6.3, rules.md and `load_tests/README.md`, because the resume numbers in `benchmarks.md` come from them. Remove them too only if the user says so.~~ Answered 2026-12-08: keep them.
-36. **App image for task 2.4.** The `worker-otp` and `worker-bulk` compose services need an image with NotifyX's code and dependencies, but the Dockerfile is a Phase 6 task (6.1). Options: (a) a minimal development Dockerfile now (python:3.14-slim, `requirements/production.txt`, no gunicorn yet), grown into the Phase 6 one; (b) the stock `python:3.14-slim` image with the repo mounted and `pip install` at start (slow, no new file); (c) native Windows workers with `--pool=solo` until Phase 6 (no real prefork concurrency, so the isolation check is weaker). Proposed: (a). Not yet asked.
-37. **Fake provider latency.** Phase 2 acceptance 1 (`FAKE_PROVIDER_LATENCY_MS=2000`) and 2.5 (500 ms) need `FakeProvider` to sleep, but its fault injection is planned for Phase 4. Proposed: add only the latency now (setting already in architecture §13 and test.py), the failure rates stay in Phase 4. Not yet asked.
+36. ~~**App image for task 2.4.** The `worker-otp` and `worker-bulk` compose services need an image with NotifyX's code and dependencies, but the Dockerfile is a Phase 6 task (6.1). Options: (a) a minimal development Dockerfile now (python:3.14-slim, `requirements/production.txt`, no gunicorn yet), grown into the Phase 6 one; (b) the stock `python:3.14-slim` image with the repo mounted and `pip install` at start (slow, no new file); (c) native Windows workers with `--pool=solo` until Phase 6 (no real prefork concurrency, so the isolation check is weaker). Proposed: (a). Not yet asked.~~ Answered 2026-12-08: (a); done in 2.4.
+38. ~~**Flower (optional in 2.4).** Not added. It would be the `mher/flower` image (a new image) in a `dev` compose profile, or the `flower` package (a new dependency). Ask before adding.~~ Answered 2026-12-08: the user wants a queue dashboard, but only after all phases are complete; decide then. Don't add one before.
+37. ~~**Fake provider latency.** Phase 2 acceptance 1 (`FAKE_PROVIDER_LATENCY_MS=2000`) and 2.5 (500 ms) need `FakeProvider` to sleep, but its fault injection is planned for Phase 4. Proposed: add only the latency now (setting already in architecture §13 and test.py), the failure rates stay in Phase 4. Not yet asked.~~ Approved ("go ahead") and done 2026-12-08.
+39. **A new database connection for every task.** Celery's Django fixup closes every DB connection before and after each task unless `CELERY_DB_REUSE_MAX` is set (celery/fixups/django.py), so each task reconnects to PostgreSQL; from the Docker workers that goes through `host.docker.internal` to the Windows host. In the isolation check a 500 ms send took about 0.94 s per task and the OTP queue wait median was 2.6 to 2.9 s. Not needed for Phase 2 acceptance; fix and measure before the Phase 6 benchmarks (NFR-P2: OTP queue wait p95 < 1 s), for example with `CELERY_DB_REUSE_MAX`, psycopg connection pooling or the compose postgres service. Ask before changing.
+40. ~~**Log lines carry no IDs until Phase 5 (raised by the Phase 2 recheck).** There is no `LOGGING` config: in the API process INFO records (`notification_created`, `notification_queued`) are dropped, and a WARNING prints only its message (`notification_publish_failed`, no notification ID); workers use Celery's format, so `email_sent`/`email_send_failed` show no ID or error code either. structlog is Phase 5 (phases.md 5.x). Options: (a) wait for Phase 5 and use `GET ?status=` meanwhile (now in the known-gap note); (b) a small stdlib `LOGGING` config with a formatter that prints the `extra` fields now, replaced by structlog in Phase 5. Not yet answered.~~ Answered (b) on 2026-12-08 and done (see §3).
+41. **Local ports are open to the network (pre-existing, raised by the recheck).** Compose publishes Redis (no password), PostgreSQL and Mailpit on all interfaces (`6379:6379`, ...). Proposed: bind them to `127.0.0.1` (the API runs on the host; containers use service names). Security-adjacent, so ask-first. Not yet answered.
+42. **The API's test render has no CPU limit.** Every POST test-renders the template in the API process; the sandbox does not cap CPU time, and only the worker's render is bounded (25/30 s task limits). Options for later: gunicorn's worker timeout (Phase 6) or a render budget. Noted, not urgent.
+43. **Exceptions in the `on_commit` callback.** rules §5 says to catch exceptions inside the callback; §7.4 says publish callbacks catch broker errors. `publish()` catches broker errors only, so a database error there becomes a 500 after the commit (the row stays `PENDING`). Revisit with the Phase 4 outbox fast path.
+44. **Later-phase notes from the recheck.** Redis has no `maxmemory` (0 = unlimited), so `noeviction` never triggers: size it in Phase 6. `TEST_REDIS_URL` is read by test settings but no longer documented (removed with the testing docs, user decision). The OpenAPI POST operation has no description and some component descriptions mention doc sections or phases: polish in 6.4. Celery beat (Phase 4) needs a writable schedule file (noted in phases.md 4.6).
 35. ~~**Phase 1 tests that expect a synchronous send (raised 2026-12-08 while explaining 2.3).** Task 2.3 makes POST answer before the email goes out and removes `send_now()`, so these kept tests will fail: in `tests/api/test_notification_api.py`, `test_create_sends_and_returns_202_with_the_result`, `test_the_sent_email_is_the_rendered_template`, `test_a_failed_send_still_answers_202_and_get_shows_why` and `test_detail_returns_the_contract_fields`; both tests in `tests/security/test_delivery_privacy.py`; the two `send_now` tests in `tests/unit/test_deliver.py`. Proposed: update them to the new behavior (POST answers `QUEUED`; the send is checked by calling `deliver()`), and delete only the `send_now` tests with the function.~~ Approved 2026-12-08 and done in 2.3.
 32. ~~**Publish order for task 2.3.** architecture.md §5.1 and §9 publish the task first, then move `PENDING → QUEUED`. A fast worker can run before the row is `QUEUED`: `deliver()` sees `PENDING`, does nothing, and the row then stays `QUEUED` forever. Proposed: move `PENDING → QUEUED` first, then publish (as `send_now()` does today); on a broker error, log a WARNING and leave the row `QUEUED` (the Phase 2 known gap; the Phase 4 outbox relay can still publish it). Also proposed: no Celery publish retries in the API (`task_publish_retry` off), because the default 3 retries with 2 s socket timeouts could hold a POST about 8 s while Redis is down. Needs an architecture.md §5.1/§9 wording edit (ask-first). Not yet asked.~~ Approved 2026-12-08 and implemented in 2.3 (see §3).
 
@@ -315,16 +332,123 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 
 ## 5. Next steps
 
-1. The user commits task 1.8 + Phase 1 completion, restarts `runserver` and opens http://localhost:8000/api/docs/. Item 29 stays open (not blocking).
+1. ~~The user commits task 1.8 + Phase 1 completion, restarts `runserver` and opens http://localhost:8000/api/docs/. Item 29 stays open (not blocking).~~ Superseded: Phase 1 was committed by the user; the open commit is now Phase 2.
 1a. ~~Commit task 1.7~~ done by the user 2026-12-04 (`0ccb72b`, pre-commit hooks passed).
 2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
-3. **Phase 2:** 2.1, 2.2 and 2.3 done 2026-12-08. Next: 2.4 (dedicated worker containers), after item 36 (app image); then 2.5 (isolation check) and the acceptance run, after item 37 (fake provider latency).
-3a. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04. Next: Phase 2 (2.1 Redis/Celery setup, 2.2 queues and routing, 2.3 tasks and async flow, 2.4 dedicated workers, 2.5 isolation smoke test). The Celery test setup task was removed on 2026-12-08 with the rest of the per-phase test-file scope (§3).
+3. **Phase 2 ✅ done 2026-12-08.** Next: Phase 3 (secure OTP service) when the user says so. Its first ask-first items: `cryptography` (Fernet) as a new dependency, the OTP design (open item 4), the `apps/otp` app (startapp), and a Redis client with its own retry setting (redis-py defaults to 10 retries).
+3a. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04; Phase 2 done 2026-12-08 (item 3).
 4. ~~Open (asked 2026-12-08): the TDD rule (rules.md golden rule 8, §2.1, §10) and prd.md FR-9.4 / NFR-Q1–Q5 still require tests at every layer. Whether to relax them too is the user's call; prd.md edits are ask-first.~~ Resolved 2026-12-08: all testing rules removed; test files are temporary (§3).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-08: Interim logging with IDs (item 40)
+
+**Asked:** "(b) a small logging setup now that prints IDs (structlog replaces it in Phase 5). Do this, and we commit manually." Item 41 (ports) was not answered, so nothing changed there.
+
+**Created:** [apps/core/logging.py](../apps/core/logging.py).
+
+**Modified:** [config/settings/base.py](../config/settings/base.py) (`LOG_LEVEL`, `LOGGING`), [config/settings/test.py](../config/settings/test.py) (`LOGGING` keeping caplog as before), [.env.example](../.env.example) (`LOG_LEVEL`), [architecture.md](architecture.md) (§12.1 tree, §13 `LOG_LEVEL` row, §14 interim log format), [phases.md](phases.md) (Phase 2 known-gap note, Phase 5 structlog task).
+
+**Temporary test (rules.md golden rule 8):** `tests/unit/test_tmp_logging.py`: extras follow the message in call order; no extras, no change; a line break in a value is escaped; the traceback comes after the IDs; formatting adds no fields to the record; test settings keep caplog working; development settings print INFO and WARNING lines with IDs (subprocess). **7 passed in 3.81 s**, then deleted.
+
+**Commands and results:** `ruff check .` and `ruff format` clean (120 files); `manage.py check` no issues; full suite with the temporary file 615 passed (202 s, while the machine was busy), then the kept suite alone **608 passed in 70 s** (slowest: the subprocess tests, 3.6 to 4.6 s each). Workers rebuilt and ready. One email (dev row `c125c866-9e28-428a-9742-28b986387002`, recipient `phase2-logging@example.com`): the API printed `notification_created notification_id=... client_id=... template_name=welcome template_version=1` and `notification_queued notification_id=... task=notifications.send_email`; `worker-bulk` printed `email_sent notification_id=... provider=smtp duration_ms=173` once (no duplicate); status `SENT`. No git commands.
+
+**Open:** item 41 (ports), item 39, Phase 3 go-ahead; the user commits Phase 2.
+
+**Scan:** no manual changes (18:02 IST).
+
+### 2026-12-08: Phase 2 rechecked against the docs
+
+**Asked:** "recheck Phase 2 with the docs, so nothing is missing"; "take your time".
+
+**How:** an independent general-purpose agent (read-only, no git, no `.env`) compared prd.md, architecture.md, rules.md and phases.md with the code and the running stack, without being told the assistant's conclusions. In parallel the assistant checked the live state (resolved compose config, `celery inspect active_queues`, Redis `CONFIG GET` and keys) and the failure cases against Phase 4. Every agent finding was then verified by the assistant (cited lines read; Celery `worker_redirect_stdouts` True at WARNING and the bare `notification_publish_failed` line reproduced) before changing anything.
+
+**Result:** no Phase 2 requirement missing (FR-2.1 async, FR-2.7, FR-5.1 to 5.4 and tasks 2.1 to 2.5 all met). 18 should-fix items (latent issues, stale text) and 12 notes. Fixed now: see §3 "Phase 2 recheck fixes". Asked: items 40 (logs with IDs) and 41 (local ports). Noted for later: items 42 to 44.
+
+**Modified:** [config/settings/base.py](../config/settings/base.py), [config/celery.py](../config/celery.py), [apps/notifications/routing.py](../apps/notifications/routing.py), [apps/notifications/apps.py](../apps/notifications/apps.py), [apps/notifications/services.py](../apps/notifications/services.py), [apps/notifications/views.py](../apps/notifications/views.py), [apps/providers/console.py](../apps/providers/console.py), [apps/providers/registry.py](../apps/providers/registry.py), [apps/email_templates/rendering.py](../apps/email_templates/rendering.py), [docker-compose.yml](../docker-compose.yml), [.env.example](../.env.example), [pyproject.toml](../pyproject.toml), [pytest.ini](../pytest.ini), [requirements/development.txt](../requirements/development.txt) (comments only in the last three), [architecture.md](architecture.md), [rules.md](rules.md), [phases.md](phases.md), and this file's status, snapshot and next steps (stale lines found by the agent).
+
+**Temporary test (rules.md golden rule 8):** `tests/unit/test_tmp_recheck.py`: routing matches the enums; a Kind without a task and a Priority without a broker priority each stop startup; `ready()` runs the check; worker stdout is not redirected. **5 passed in 0.14 s**, then deleted.
+
+**Commands and results:** `ruff check .` and `ruff format` clean (119 files); `manage.py check` no issues; `makemigrations --check` no changes; `spectacular --fail-on-warn` exit 0; full suite 613 passed (608 kept + 5 temporary); workers rebuilt and recreated: both ready (the new startup check passed in the containers), stop timeout 40 s, `SMTP_USER`/`SMTP_PASSWORD` empty; one email through `worker-bulk` to Mailpit: `SENT`, Message-ID matches (dev row `bc1354a8-b885-4008-8477-8b7cd6efb08e`). No git commands.
+
+**Open:** items 39 to 44; Phase 3 go-ahead.
+
+**Scan:** no manual changes (17:12 IST).
+
+### 2026-12-08: Task 2.5, acceptance run, Phase 2 done
+
+**Asked:** "go ahead" (item 37, fake provider latency, and on to 2.5). Mid-request: "aaj phase 2 complete karna hai 19:00 IST se pehle" (finish Phase 2 before 19:00 IST today). Done at about 17:05 IST.
+
+**Created:** [load_tests/isolation_check.py](../load_tests/isolation_check.py).
+
+**Modified:**
+- [apps/providers/fake.py](../apps/providers/fake.py): latency per send; docstring.
+- [config/settings/base.py](../config/settings/base.py): `FAKE_PROVIDER_LATENCY_MS` (default 100).
+- [docker-compose.yml](../docker-compose.yml): workers' `EMAIL_PROVIDER` from `WORKER_EMAIL_PROVIDER`, plus `FAKE_PROVIDER_LATENCY_MS`.
+- [.env.example](../.env.example): `FAKE_PROVIDER_LATENCY_MS`, `WORKER_EMAIL_PROVIDER`.
+- [load_tests/README.md](../load_tests/README.md): how to run the isolation check.
+- [tests/unit/test_fake_provider.py](../tests/unit/test_fake_provider.py): docstring only.
+- [architecture.md](architecture.md): §13 `WORKER_EMAIL_PROVIDER` row.
+- [phases.md](phases.md): 2.5 ticked; Flower turned into a deferred note; evidence for acceptance 1 to 4; Phase 2 ✅ Done (2026-12-08).
+
+**Temporary test (rules.md golden rule 8):** `tests/unit/test_tmp_fake_latency.py`: the send waits the set latency (200 ms), 0 never sleeps, the value is read per send, four parallel 300 ms sends overlap (under 0.9 s), and test settings keep 0. **5 passed in 1.61 s**, then deleted.
+
+**Acceptance run (workers in Docker, development stack):**
+1. Workers on fake at 2000 ms: five POSTs through the full Django stack (in-process DRF client with `HTTP_HOST=localhost`, a key rotated in memory for client `isolation-check`, never printed) answered `202 QUEUED` in 541 (cold), 21, 22, 25 and 26 ms; sends took 2025 to 2038 ms; all `SENT` with fake message IDs.
+2. Workers stopped, one standard and one OTP-kind published: Redis db 0 held `notifications.send_email` only in `bulk\x06\x163` and `notifications.send_otp_email` only in `otp`.
+3. Passed earlier the same day on the real containers (2.4 work log).
+4. Workers on fake at 500 ms, `python load_tests/isolation_check.py` twice. Run 7b940564: 1000 queued in 25.3 s; 809 waiting when the OTPs were queued, 777 when they were done; OTP queue wait min 846, median 2946, max 3904 ms; OTP queued to sent median 3568 ms; bulk 1000 in 127.5 s (7.8/s); 0 failed. Run 1bd5426d: 808 and 768 waiting; OTP queue wait min 1352, median 2568, max 3436 ms; bulk 117.4 s (8.5/s); 0 failed. The other project's `autoclip:full` container had stopped before the second run, so CPU load was not the cause; Celery's per-task DB reconnect is (item 39).
+
+**Commands and results:** `docker compose up -d --build` with `WORKER_EMAIL_PROVIDER=fake` (2000, then 500 ms), then back to `smtp` (both workers confirmed `provider=smtp`); `ruff check .` and `ruff format --check .` clean (118 files); `makemigrations --check` no changes; kept suite **608 passed**. No git commands.
+
+**Left behind:** both workers running on Mailpit. Dev database: client `isolation-check` (its key was rotated, so nothing outside the check knows it), template `isolation_check`, 2,020 isolation-check notifications, 5 `acc1-*` and 2 `acc2-*` rows, all to `@example.com` through the fake provider.
+
+**Open:** item 39; Phase 3 go-ahead.
+
+**Scan:** no manual changes (16:45 IST).
+
+### 2026-12-08: Fake provider latency explained; dashboard deferred
+
+**Asked:** what fake provider latency is for (item 37); a queue dashboard is wanted, but after all phases.
+
+**Decisions:** item 38 deferred to after Phase 6. Item 37 explained (without latency the fake provider answers at once, so neither acceptance 1 nor the 2.5 backlog can be shown), still awaiting a yes.
+
+**Modified:** only this file. **Commands:** `find` (scan), `date`. No git commands.
+
+**Scan:** no manual changes (16:34 IST).
+
+### 2026-12-08: Task 2.4, dedicated worker containers
+
+**Asked:** "a" (item 36: a development Dockerfile now). Mid-request: "What's the status?" (answered in chat).
+
+**Created:** [Dockerfile](../Dockerfile), [.dockerignore](../.dockerignore).
+
+**Modified:**
+- [docker-compose.yml](../docker-compose.yml): `x-worker` anchor, `worker-otp`, `worker-bulk`; header comment.
+- [requirements/base.txt](../requirements/base.txt) and [requirements/development.txt](../requirements/development.txt): `packaging==26.3` moved to base (see §3).
+- [.env.example](../.env.example): `WORKER_OTP_CONCURRENCY`, `WORKER_BULK_CONCURRENCY`.
+- [architecture.md](architecture.md): §12.1 tree (Dockerfile, .dockerignore), §13 worker concurrency row.
+- [rules.md](rules.md): §11 common commands, the worker command.
+- [phases.md](phases.md): 2.4 ticked (Flower left unticked, optional); Phase 2 "2.1 to 2.4 done".
+
+**Commands and results:**
+- From a container, `pg_isready -h host.docker.internal -p 5432`: accepting connections.
+- `docker compose build worker-otp`: the first build ran past 10 minutes (pulling python:3.14-slim) and finished in the background; the image is 318 MB, Python 3.14.10, user `notifyx`, no `.env`, `.venv` or tests inside.
+- First `docker compose up -d worker-otp worker-bulk`: both crash-looped with `ModuleNotFoundError: No module named 'packaging'` (kombu Redis transport). Stopped them, moved the pin, rebuilt; the image then imported `kombu.transport.redis`.
+- Workers ready: `otp@…` concurrency 4 (prefork), queue `otp` only; `bulk@…` concurrency 8, queues `bulk` and `maintenance`; both list `notifications.send_email` and `notifications.send_otp_email`. `celery inspect stats`: prefetch_count 4 (otp, 1 × 4) and 32 (bulk, 4 × 8).
+- End to end through Docker: `create_notification()` on the host → `worker-bulk` → `SENT`, 1 attempt; Mailpit shows "Hi Docker worker" with the same Message-ID. So the containers reach the host database (pg_hba allowed it) and Mailpit.
+- **Acceptance criterion 3 on the real containers:** with `worker-bulk` stopped, an OTP-kind notification was published and `worker-otp` sent it (`SENT`, in Mailpit) while a standard one stayed `QUEUED`. After `docker compose start worker-bulk`, the standard one was sent from the backlog (nothing lost; Redis `unacked` empty).
+- Startup times: banner to "Connected" took 14 to 16 s on the first start, 2 min 39 s on one restart while another project's container (`autoclip:full`, about 218% CPU, not NotifyX) was busy, and 10 s (28 s restart to ready) when measured again.
+- `ruff check .` clean; `docker compose config --quiet` OK. No Python code changed, so the kept suite was not re-run.
+- No git commands.
+
+**Left behind on purpose:** both worker containers keep running (`restart: unless-stopped`; stop with `docker compose stop worker-otp worker-bulk`). Dev database rows from the checks: `c51e7fed-eef3-4ba3-8885-a263767cfbfc` (Docker worker), `ad179f7d-e69c-467f-a716-dc560cc9795b` (standard, bulk down), `d4e3a474-80ce-43b9-8ab8-19250b55171d` (OTP kind, bulk down), all `SENT` to `@example.com` addresses in Mailpit.
+
+**Open:** items 37 and 38.
+
+**Scan:** no manual changes (13:26 IST).
 
 ### 2026-12-08: Task 2.3, tasks and async flow
 

@@ -7,8 +7,9 @@ The only place templates are rendered. Everything goes through Jinja2's immutabl
 - StrictUndefined: a missing variable is an error, never a silent empty string;
 - HTML bodies are autoescaped; the subject and text body are plain text.
 
-Known limit: the sandbox does not cap CPU time (e.g. nested loops). Worker time limits
-arrive with Celery in Phase 2.
+Known limit: the sandbox does not cap CPU time (e.g. nested loops). The worker's render is
+bounded by the Celery task time limits (25 s soft, 30 s hard); the API's test render on every
+POST is not (memory.md open questions).
 """
 
 import re

@@ -1,7 +1,8 @@
 """ConsoleProvider: development only. Prints the email instead of sending it.
 
 The output is the exact MIME message SMTPProvider would send. It goes to a stream (stdout by
-default), never through logging, because rules.md §8 forbids logging email bodies.
+default), never through logging, because rules.md §8 forbids logging email bodies. In a Celery
+worker too: CELERY_WORKER_REDIRECT_STDOUTS is off, so stdout stays stdout.
 Production settings refuse this provider.
 """
 

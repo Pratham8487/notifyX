@@ -4,7 +4,7 @@
 ruff==0.17.6
 pre-commit==4.7.0
 
-# Testing (testing-strategy.md §2). On Windows run `python -m pytest`, not pytest.exe.
+# Testing. On Windows run `python -m pytest`, not pytest.exe.
 pytest==9.2.0
 pytest-django==4.14.0
 pytest-cov==7.1.0
@@ -25,8 +25,8 @@ distlib==0.4.4
 filelock==4.2.12
 identify==2.6.20
 nodeenv==1.12.0
-packaging==26.3
 platformdirs==4.14.7
 python-discovery==1.9.6
 virtualenv==21.15.9
 # PyYAML (also needed by pre-commit) is pinned in base.txt: drf-spectacular needs it at runtime.
+# packaging (also needed by pre-commit) is pinned in base.txt: kombu's Redis transport needs it.

@@ -12,7 +12,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 | Phase | Theme | Week | Status |
 |---|---|---|---|
 | [1](#phase-1--core-notification-service) | Core notification service | 1 | ✅ Done (2026-12-04) |
-| [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | 🟨 In progress (2.1 to 2.3 done) |
+| [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | ✅ Done (2026-12-08) |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | ⬜ Not started |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | ⬜ Not started |
 | [5](#phase-5--monitoring-and-tracking) | Monitoring and tracking | 5 | ⬜ Not started |
@@ -129,18 +129,22 @@ Clean Django project structure, a well-modelled domain, a safe template engine a
 - [x] Record `queued_at` and `processing_started_at` with the DB clock.
 
 **2.4 Dedicated workers**
-- [ ] Compose services `worker-otp` (`-Q otp`, prefetch 1) and `worker-bulk` (`-Q bulk,maintenance`), with concurrency set separately.
-- [ ] Optional: Flower in a `dev` compose profile.
+- [x] Compose services `worker-otp` (`-Q otp`, prefetch 1) and `worker-bulk` (`-Q bulk,maintenance`), with concurrency set separately (`WORKER_OTP_CONCURRENCY`, `WORKER_BULK_CONCURRENCY`). They run a development image (`Dockerfile`, user decision 2026-12-08) against the host's development PostgreSQL.
+- Optional, deferred: Flower in a `dev` compose profile. The user wants a queue dashboard after every phase is done (decision 2026-12-08).
 
 **2.5 Isolation check** (formal benchmark is Phase 6)
-- [ ] Script: enqueue 1,000 bulk emails with `FakeProvider` latency 500 ms, then send 10 OTP-kind notifications; record OTP queue wait.
+- [x] Script: enqueue 1,000 bulk emails with `FakeProvider` latency 500 ms, then send 10 OTP-kind notifications; record OTP queue wait. `load_tests/isolation_check.py`; `FAKE_PROVIDER_LATENCY_MS` added to `FakeProvider` for it.
 
 ### Acceptance criteria
 
 1. With `FAKE_PROVIDER_LATENCY_MS=2000`, `POST /notifications/` still responds in well under 2 s. The API does not wait for the provider.
+   *Evidence:* ✅ 2026-12-08, workers on the fake provider at 2000 ms: five POSTs through the full Django stack (in-process client, dev database) answered `202 QUEUED` in 541 (cold), 21, 22, 25 and 26 ms; the workers then took 2025 to 2038 ms per send and all five ended `SENT` (memory.md work log).
 2. OTP-kind tasks land only on `otp`; standard tasks land only on `bulk` (checked by broker inspection).
+   *Evidence:* ✅ 2026-12-08, workers stopped, one of each published, then every list in Redis db 0 read with redis-py `LRANGE` (in `manage.py shell`): `notifications.send_email` was only in `bulk` (priority list 3) and `notifications.send_otp_email` only in `otp`.
 3. With `worker-bulk` stopped, OTP-kind notifications are still delivered.
+   *Evidence:* ✅ 2026-12-08 on the real containers: `worker-otp` sent an OTP-kind email (in Mailpit) while a standard one stayed `QUEUED`; after `worker-bulk` started again, the standard one was sent.
 4. In the isolation check, OTP-kind notifications are processed while the bulk backlog is still draining (numbers noted, not claimed).
+   *Evidence:* ✅ 2026-12-08, two runs of `load_tests/isolation_check.py` (8 bulk and 4 OTP processes, 500 ms latency): all 10 OTPs were sent while 777 and 768 standard emails were still waiting; 0 failed. Noted, not claimed: OTP queue wait median 2946 and 2568 ms, bulk 7.8 and 8.5 emails/s. Both are slowed by a new database connection per task (memory.md item 39), to be fixed before the Phase 6 benchmarks.
 
 ### Out of scope
 
@@ -148,9 +152,14 @@ Real OTP generation (Phase 3), retries/outbox/DLQ (Phase 4).
 
 ### What this phase demonstrates
 
-Asynchronous design, Celery routing, and why separate worker pools beat message priority alone.
+Asynchronous design, Celery routing, and OTP isolation with a dedicated worker pool. The comparison with a single shared pool (why separate pools beat message priority alone) is measured in Phase 6, scenario B.
 
-> **Known gap, kept deliberately until Phase 4:** if Redis is down at `on_commit`, the notification stays `QUEUED` with no task (a WARNING `notification_publish_failed` is logged). Phase 4 fixes it with the outbox.
+> **Known gaps, kept deliberately until Phase 4:** a notification can be left without a task that will finish it.
+> - Redis is down at `on_commit`: it stays `QUEUED` with no task (WARNING `notification_publish_failed`). Phase 4 (4.1) fixes it with the outbox.
+> - A database error when the worker claims it: the task fails and is acknowledged, and the row stays `QUEUED`. Phase 4 (4.3) classifies and retries it.
+> - The worker dies or hits the 30 s hard time limit during a send: the row stays `PROCESSING`, and the redelivered task skips it. Phase 4 (4.2) adds the lease and `recover_stale_processing`.
+>
+> Each log line names its notification (`notification_id=...`, interim key=value format until structlog in Phase 5), and `GET /api/v1/notifications/?status=QUEUED` (or `PROCESSING`) with `created_before` lists such rows.
 
 ---
 
@@ -222,7 +231,7 @@ Applied security engineering: secure randomness, keyed hashing, encryption, atom
 - [ ] Compose service `outbox-relay`.
 
 **4.2 Idempotent processing**
-- [ ] Worker claims the row via `transition(QUEUED → PROCESSING)`; zero rows updated means no-op.
+- [x] Worker claims the row via `transition(QUEUED → PROCESSING)`; zero rows updated means no-op. (Done in Phase 1, task 1.7: `services.deliver()`.)
 - [ ] `PROCESSING` lease: reclaim only if `processing_started_at` is older than the lease (60 s).
 - [ ] `NotificationAttempt` row per attempt with outcome, error code and duration.
 - [ ] API `Idempotency-Key`: unique per client + request fingerprint; replay → `200` with the original; different body → `409`.
@@ -242,8 +251,8 @@ Applied security engineering: secure randomness, keyed hashing, encryption, atom
 - [ ] Verify sender identity and one test recipient in the SES sandbox; one manual end-to-end send (ask before touching AWS).
 
 **4.6 Maintenance and fault injection**
-- [ ] Beat tasks on `maintenance`: `recover_stale_processing` (every minute), `prune_outbox` (daily, published > 7 days).
-- [ ] `FakeProvider` fault injection: `latency_ms`, `transient_rate`, `permanent_rate`, `mode="timeout"`, `mode="accept_then_timeout"`. Sends are recorded per notification in memory, or in Redis (`fake:sends`) when workers run in separate containers, for duplicate counting.
+- [ ] Beat tasks on `maintenance`: `recover_stale_processing` (every minute), `prune_outbox` (daily, published > 7 days). The image runs as a non-root user that can't write to `/app`, so point beat's schedule file at a writable path (`--schedule /tmp/celerybeat-schedule`).
+- [ ] `FakeProvider` fault injection: `transient_rate`, `permanent_rate`, `mode="timeout"`, `mode="accept_then_timeout"`. Sends are recorded per notification in memory, or in Redis (`fake:sends`) when workers run in separate containers, for duplicate counting. (Latency exists since Phase 2: `FAKE_PROVIDER_LATENCY_MS`.)
 
 ### Acceptance criteria
 
@@ -290,7 +299,7 @@ Distributed-systems reliability: the dual-write problem and the outbox fix, at-l
 - [ ] Counts by status; delivery, bounce and complaint rates; avg and p95 queue wait and end-to-end by kind; retry counts; date range ≤ 31 days.
 
 **5.4 Structured logging**
-- [ ] structlog setup (JSON in production, console in dev); request middleware and Celery signal bindings.
+- [ ] structlog setup (JSON in production, console in dev); request middleware and Celery signal bindings. Replaces the interim key=value formatter (`apps/core/logging.py`, added in Phase 2) and adds `LOG_FORMAT`.
 - [ ] Redaction processor (OTP, keys, auth headers, context) and recipient masking; replaces the Phase 3 interim filter.
 
 **5.5 Metrics and dashboards**

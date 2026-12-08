@@ -84,5 +84,11 @@ OTP_TTL_SECONDS = 5
 # LOGGING
 # ============================================================
 
-# No LOGGING override: application loggers propagate to the root logger, where pytest's
-# caplog captures them. Phase 5 routes structlog through the standard library the same way.
+# Application loggers propagate to the root logger, where pytest's caplog captures them, and
+# print nothing themselves: no handler, no level (as before base.py had a LOGGING setting).
+# Phase 5 routes structlog through the standard library the same way.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "loggers": {"apps": {"handlers": [], "propagate": True}},
+}

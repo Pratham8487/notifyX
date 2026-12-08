@@ -1,16 +1,83 @@
 # Local development services.
-#   Start everything:      docker compose up -d
-#   Only what tests need:  docker compose up -d postgres redis
+#   Workers (Phase 2):     docker compose up -d --build worker-otp worker-bulk
+#   Databases only:        docker compose up -d postgres redis
 #   Mailpit inbox:         http://localhost:8025
-# Values come from .env in this folder. Phase 6 adds the api, workers, beat,
-# outbox relay and monitoring services.
+# Values come from .env in this folder. Phase 6 adds the api, beat, outbox relay
+# and monitoring services.
 #
 # PostgreSQL is published on POSTGRES_PORT (default 5432). A native PostgreSQL
 # service on the same port must be stopped first, or the container won't start.
 
 name: notifyx
 
+# Shared by both Celery workers (architecture.md §4, §9). They run the same image
+# and code; only their queues, concurrency and prefetch differ.
+x-worker: &worker
+  build: .
+  image: notifyx-app:dev
+  env_file: .env
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings.development
+    # The development database is the PostgreSQL on the host (the API runs there
+    # too). Phase 6 moves the whole stack to the postgres service.
+    POSTGRES_HOST: host.docker.internal
+    CELERY_BROKER_URL: redis://redis:6379/0
+    # Development email goes to Mailpit. For the Phase 2 isolation check, run the
+    # workers with the fake provider instead (load_tests/README.md):
+    #   WORKER_EMAIL_PROVIDER=fake FAKE_PROVIDER_LATENCY_MS=500 docker compose up -d ...
+    EMAIL_PROVIDER: ${WORKER_EMAIL_PROVIDER:-smtp}
+    FAKE_PROVIDER_LATENCY_MS: ${FAKE_PROVIDER_LATENCY_MS:-100}
+    SMTP_HOST: mailpit
+    SMTP_PORT: "1025"
+    SMTP_USE_TLS: "False"
+    # Mailpit takes no login: never send a real account's credentials from .env to it.
+    SMTP_USER: ""
+    SMTP_PASSWORD: ""
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  # On stop, Celery finishes the running tasks first. Docker's default 10 s would kill a
+  # send that is still inside the 30 s task time limit.
+  stop_grace_period: 40s
+  depends_on:
+    redis:
+      condition: service_healthy
+    mailpit:
+      condition: service_started
+  restart: unless-stopped
+
 services:
+  # OTP emails only. Prefetch 1: a worker never holds OTPs it can't start yet.
+  worker-otp:
+    <<: *worker
+    command:
+      - celery
+      - -A
+      - config
+      - worker
+      - -Q
+      - otp
+      - -n
+      - otp@%h
+      - --prefetch-multiplier=1
+      - --concurrency=${WORKER_OTP_CONCURRENCY:-4}
+      - --loglevel=INFO
+
+  # Every other email, plus maintenance tasks (Phase 4).
+  worker-bulk:
+    <<: *worker
+    command:
+      - celery
+      - -A
+      - config
+      - worker
+      - -Q
+      - bulk,maintenance
+      - -n
+      - bulk@%h
+      - --prefetch-multiplier=4
+      - --concurrency=${WORKER_BULK_CONCURRENCY:-8}
+      - --loglevel=INFO
+
   postgres:
     image: postgres:17
     environment:

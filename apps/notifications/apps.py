@@ -2,6 +2,7 @@ from django.apps import AppConfig
 from django.conf import settings
 
 from apps.notifications.retry import check_retry_cap
+from apps.notifications.routing import check_matches_enums
 
 
 class NotificationsConfig(AppConfig):
@@ -15,3 +16,4 @@ class NotificationsConfig(AppConfig):
             max_countdown=settings.RETRY_BACKOFF_MAX_SECONDS,
             visibility_timeout=settings.CELERY_BROKER_TRANSPORT_OPTIONS["visibility_timeout"],
         )
+        check_matches_enums()

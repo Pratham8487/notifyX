@@ -19,6 +19,7 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 kombu==5.7.0
 MarkupSafe==3.0.4
+packaging==26.3
 prompt_toolkit==3.0.53
 psycopg[binary]==3.3.9
 python-dateutil==2.9.0.post0

@@ -190,6 +190,9 @@ SMTP_USE_TLS = config("SMTP_USE_TLS", default=False, cast=bool)
 # Per socket wait (connect, each reply), rules.md §7.4.
 SMTP_TIMEOUT_SECONDS = config("SMTP_TIMEOUT_SECONDS", default=10, cast=int)
 
+# EMAIL_PROVIDER=fake only: how long each send takes, like a real provider (architecture.md §13).
+FAKE_PROVIDER_LATENCY_MS = config("FAKE_PROVIDER_LATENCY_MS", default=100, cast=int)
+
 
 # ============================================================
 # CELERY (architecture.md §9; config/celery.py reads every CELERY_* setting)
@@ -209,6 +212,9 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # The API publishes once and never waits on a down broker (a POST would hang for seconds).
 # A failed publish is logged; the Phase 4 outbox relay publishes it again.
 CELERY_TASK_PUBLISH_RETRY = False
+# Celery would turn a worker's stdout into WARNING log records. ConsoleProvider prints whole
+# emails to stdout, and email bodies must never go through logging (rules.md §8).
+CELERY_WORKER_REDIRECT_STDOUTS = False
 
 # Never pickle (rules.md §3.2).
 CELERY_TASK_SERIALIZER = "json"
@@ -234,6 +240,33 @@ CELERY_TASK_CREATE_MISSING_QUEUES = False
 
 # Longest retry countdown in seconds (architecture.md §5.3); retries arrive in Phase 4.
 RETRY_BACKOFF_MAX_SECONDS = config("RETRY_BACKOFF_MAX_SECONDS", default=600, cast=int)
+
+
+# ============================================================
+# LOGGING (interim until structlog in Phase 5; architecture.md §13, §14)
+# ============================================================
+
+# NotifyX's own loggers (`apps.*`) print the message plus their IDs as key=value, to stderr,
+# in the API and in the workers. Django's and Celery's loggers keep their defaults.
+# propagate=False: inside a worker, Celery's root handler would print every line twice.
+LOG_LEVEL = config("LOG_LEVEL", default="INFO")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "key_value": {
+            "()": "apps.core.logging.KeyValueFormatter",
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "key_value"},
+    },
+    "loggers": {
+        "apps": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+    },
+}
 
 
 # ============================================================

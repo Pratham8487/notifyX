@@ -181,7 +181,7 @@ Apply this to every response: code, explanation and discussion.
 | Celery `pickle` serializer | Remote code execution risk | JSON |
 | Celery result backend / `django-celery-results` | Status lives in PostgreSQL | `Notification` model |
 | `django-celery-beat` | Database scheduler not needed | Static `beat_schedule` in settings |
-| `channels` (currently in `requirements.txt`) | No WebSockets in scope | Remove |
+| `channels` (removed in Phase 1) | No WebSockets in scope | Don't add it back |
 | Django 6 `django.tasks` | No production worker backend; Celery is the decision | Celery |
 | FastAPI, Flask or any second web framework | Overview decision | DRF |
 | RabbitMQ, Kafka, SQS | Out of scope; changes the design | Redis broker |
@@ -338,8 +338,9 @@ ProviderError(NotifyXError)
 - **Common commands**
 
 ```bash
-docker compose up -d                              # start the stack
+docker compose up -d                              # start the stack (its postgres needs port 5432 free)
 docker compose up -d postgres redis               # only the databases
+docker compose up -d --build worker-otp worker-bulk   # Celery workers (rebuild after code changes)
 python manage.py migrate
 python manage.py create_api_client "demo-shop"
 ruff check . && ruff format --check .

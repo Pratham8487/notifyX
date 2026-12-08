@@ -1,0 +1,19 @@
+# Kept out of the Docker image. Secrets reach containers only as environment variables.
+.env
+.git/
+.venv/
+venv/
+env/
+**/__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/
+
+# Not needed to run the app
+documentation/
+tests/
+load_tests/
