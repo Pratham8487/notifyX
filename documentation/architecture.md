@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft v1.0 |
-| **Last updated** | 2026-12-08 |
+| **Last updated** | 2026-12-09 |
 | **Related docs** | [prd.md](prd.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
 This document describes **how NotifyX works**: components, request flows, data model, queue topology, reliability and security design, folder structure and tech stack. The *why* behind each major choice is summarized in §15 (decision log).
@@ -415,7 +415,7 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 | DB | Use | Notes |
 |---|---|---|
 | 0 | Celery broker | Kombu-managed keys |
-| 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | DRF throttle counters |
+| 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | Per-client API rate-limit counters (`throttle:{scope}:{client_id}:{window}`, fixed window, D18) |
 | 2 | OTP store | Keys below |
 
 **Required server settings:** `maxmemory-policy noeviction` (evicting broker messages or OTP keys is data loss) and `appendonly yes` with `appendfsync everysec`.
@@ -642,10 +642,11 @@ notifyX/                                   # repository root
 │   │       ├── run_outbox_relay.py
 │   │       └── replay_dead_letters.py
 │   ├── otp/
-│   │   ├── store.py                       # Redis keyspace + Lua scripts
-│   │   ├── services.py                    # send_otp, verify_otp, invalidate + pure helpers
+│   │   ├── conf.py                        # startup check of the OTP settings
+│   │   ├── store.py                       # Redis keyspace + Lua scripts (cooldown and hourly cap
+│   │   │                                  #   are checked inside the issue script)
+│   │   ├── services.py                    # send_otp, deliver_otp, verify_otp + pure helpers
 │   │   │                                  #   generate_otp, hash_otp, verify_otp_hash, is_expired
-│   │   ├── ratelimit.py                   # cooldown + hourly cap
 │   │   └── serializers.py · views.py · urls.py
 │   ├── providers/
 │   │   ├── base.py                        # EmailProvider protocol, EmailMessage, SendResult, errors
@@ -709,16 +710,19 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Broker |
 | `REDIS_CACHE_URL` | `redis://localhost:6379/1` | Throttling cache |
 | `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
+| `REDIS_RETRY_ATTEMPTS` | `1` | Retries after a failed Redis connection (`apps/core/redis.py`); timeouts are never retried. Kept low so a request fails fast with `503` (Phase 3) |
+| `THROTTLE_RATE_NOTIFICATIONS`, `THROTTLE_RATE_TEMPLATES`, `THROTTLE_RATE_OTP_SEND`, `THROTTLE_RATE_OTP_VERIFY` | `6000/min`, `300/min`, `600/min`, `1200/min` | Per-client API rate limits by endpoint group, `<count>/<s\|min\|hour\|day>` (Phase 3) |
 | `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `ses` \| `fake`; production accepts only `smtp` or `ses` (`ses` arrives in Phase 4) |
 | `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025`, —, —, `False` | One system-wide SMTP account; Mailpit in dev |
 | `SMTP_TIMEOUT_SECONDS` | `10` | Per socket wait (connect, each reply); rules §7.4 |
 | `AWS_REGION`, `SES_CONFIGURATION_SET` | `ap-south-1`, — | SES (credentials via the AWS chain) |
 | `SNS_ALLOWED_TOPIC_ARNS` | — | Webhook topic allowlist (CSV) |
-| `OTP_HASH_SECRET` | — | HMAC key (required) |
-| `OTP_ENCRYPTION_KEY` | — | Fernet key (required) |
+| `OTP_HASH_SECRET` | derived in development | HMAC key, at least 32 characters. Required in production; development derives it from `SECRET_KEY` when empty (D17) |
+| `OTP_ENCRYPTION_KEY` | derived in development | Fernet key, different from `OTP_HASH_SECRET`. Required in production; development derives it from `SECRET_KEY` when empty (D17) |
 | `OTP_TTL_SECONDS`, `OTP_MAX_ATTEMPTS` | `300`, `5` | OTP policy |
 | `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR` | `60`, `5` | OTP rate limits |
+| `OTP_PURPOSES` | `login,password_reset,email_verification` | Allowed `purpose` values (FR-4.11) |
 | `EMAIL_MAX_RETRIES`, `OTP_MAX_RETRIES`, `RETRY_BACKOFF_MAX_SECONDS` | `5`, `3`, `600` | Retry policy |
 | `OUTBOX_POLL_INTERVAL_SECONDS`, `OUTBOX_BATCH_SIZE` | `1`, `100` | Relay |
 | `WORKER_OTP_CONCURRENCY`, `WORKER_BULK_CONCURRENCY` | `4`, `8` | Processes per worker container; read by `docker-compose.yml`, not Django |
@@ -773,3 +777,6 @@ gunicorn and Celery prefork both run multiple processes, so `prometheus_client` 
 | D14 | Celery over Django 6's built-in `django.tasks` | `django.tasks` ships no production worker backend; Celery provides routing, retries and beat | `django.tasks` |
 | D15 | Withdrawn on 2026-12-08 (user decision): no permanent test suite | — | — |
 | D16 | API timestamps in IST (`+05:30`, always with the offset), pinned by `apps.core.serializers.APIModelSerializer` (user decision, 2026-11-26) | The project and its users are in India; the offset keeps every value unambiguous | UTC with `Z` |
+| D17 | Development derives `OTP_HASH_SECRET` and `OTP_ENCRYPTION_KEY` from `SECRET_KEY` (HMAC-SHA256, a separate label each) when `.env` leaves them empty; production has no fallback and refuses to start (`OtpConfig.ready()`) (user decision, 2026-12-09) | A fresh checkout works, and the API and the Docker workers (same `.env`) always share the keys | Required keys in every environment |
+| D18 | Per-client rate limits are a DRF throttle (`apps.clients.throttles.ClientRateThrottle`, one scope per endpoint group) counting a fixed window with redis-py (`INCR` + `EXPIRE NX`, one atomic round trip) in Redis db 1; if that Redis is down, requests are allowed and a WARNING is logged (user decision, 2026-12-09) | O(1) memory and atomic under parallel requests; a rate limiter must not take the API down (OTP endpoints answer 503 anyway). Trade-off: up to twice the rate across a window boundary | DRF's `ScopedRateThrottle` on Django's cache (a list of every request time, read then written) |
+| D19 | System templates (e.g. `otp_default`) are usable by every client through `resolve()`, and a client's own template of the same name wins; `GET /api/v1/templates/` keeps listing only the client's own templates (user decision, 2026-12-09) | FR-3.6 without changing the existing template API's output | Listing system templates in the template API |

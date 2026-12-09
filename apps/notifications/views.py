@@ -33,6 +33,7 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Clie
     serializer_class = NotificationSerializer
     filterset_class = NotificationFilter
     http_method_names = ["get", "post", "head", "options"]  # no PUT, PATCH or DELETE
+    throttle_scope = "notifications"  # per-client rate limit (PRD FR-1.6)
 
     @extend_schema(
         request=NotificationCreateSerializer, responses={202: NotificationAcceptedSerializer}

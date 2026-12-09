@@ -1,8 +1,9 @@
 """Phase 2 isolation check (phases.md task 2.5): do OTP emails skip the bulk backlog?
 
-Queues 1,000 standard emails, then 10 OTP-kind emails, and measures how long the OTPs waited
-in their queue while the bulk backlog was still draining. A smoke check, not a benchmark:
-the numbers are noted, never claimed (formal runs are Phase 6, documentation/benchmarks.md).
+Queues 1,000 standard emails, then 10 OTPs (real challenges since Phase 3), and measures how
+long the OTPs waited in their queue while the bulk backlog was still draining. A smoke check,
+not a benchmark: the numbers are noted, never claimed (formal runs are Phase 6,
+documentation/benchmarks.md).
 
 Local stack only, with the worker containers on the fake provider:
 
@@ -36,9 +37,10 @@ from apps.clients.models import APIClient  # noqa: E402
 from apps.clients.services import create_client  # noqa: E402
 from apps.core.exceptions import NotFound  # noqa: E402
 from apps.email_templates.services import create_template, resolve  # noqa: E402
-from apps.notifications.enums import Kind, Priority, Status  # noqa: E402
+from apps.notifications.enums import Status  # noqa: E402
 from apps.notifications.models import Notification  # noqa: E402
-from apps.notifications.services import create_notification, publish  # noqa: E402
+from apps.notifications.services import create_notification  # noqa: E402
+from apps.otp.services import send_otp  # noqa: E402
 
 CLIENT_NAME = "isolation-check"
 TEMPLATE_NAME = "isolation_check"
@@ -89,7 +91,7 @@ def main() -> int:
     if not settings.DEBUG:
         sys.exit("Refusing to run: this check is for the local development stack only.")
 
-    client, template = get_client_and_template()
+    client, _template = get_client_and_template()
     run = uuid.uuid4().hex[:8]
     print(f"Run {run}: {args.bulk} standard + {args.otp} OTP-kind emails")
 
@@ -108,19 +110,12 @@ def main() -> int:
     bulk = Notification.objects.filter(pk__in=bulk_ids)
     waiting_before_otp = bulk.exclude(status__in=DONE).count()
 
-    # OTP-kind rows are written directly: the OTP endpoint arrives in Phase 3.
-    otp_ids = []
-    for n in range(args.otp):
-        row = Notification.objects.create(
-            api_client=client,
-            template=template,
-            kind=Kind.OTP,
-            priority=Priority.NORMAL,
-            recipient=f"iso-{run}-o{n}@example.com",
-            context={"n": n, "run": run},
-        )
-        publish(row.id, kind=Kind.OTP, priority=Priority.NORMAL)
-        otp_ids.append(row.id)
+    # Real OTPs (Phase 3): a challenge in Redis plus its email. Each has its own recipient, so
+    # the per-recipient resend cooldown never applies.
+    otp_ids = [
+        send_otp(client, recipient=f"iso-{run}-o{n}@example.com", purpose="login").notification_id
+        for n in range(args.otp)
+    ]
     otps = Notification.objects.filter(pk__in=otp_ids)
     print(f"Queued {len(otp_ids)} OTP-kind emails; {waiting_before_otp} standard still waiting")
 

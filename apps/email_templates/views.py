@@ -29,6 +29,7 @@ class EmailTemplateViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Cli
     lookup_field = "name"
     lookup_value_regex = r"[-a-zA-Z0-9_]+"
     http_method_names = ["get", "post", "put", "head", "options"]  # no PATCH, no DELETE
+    throttle_scope = "templates"  # per-client rate limit (PRD FR-1.6)
 
     def get_queryset(self):
         return super().get_queryset().latest_active()

@@ -11,9 +11,9 @@ Rules:
 
 ## Phase 2 isolation check
 
-`isolation_check.py` queues 1,000 standard emails, then 10 OTP-kind emails, and prints how long
-the OTPs waited while the bulk backlog was still draining (phases.md task 2.5). It is a smoke
-check: note the numbers, don't claim them.
+`isolation_check.py` queues 1,000 standard emails, then 10 OTPs (real challenges through the
+OTP service since Phase 3), and prints how long the OTPs waited while the bulk backlog was
+still draining (phases.md task 2.5). It is a smoke check: note the numbers, don't claim them.
 
 ```bash
 WORKER_EMAIL_PROVIDER=fake FAKE_PROVIDER_LATENCY_MS=500 docker compose up -d --build worker-otp worker-bulk

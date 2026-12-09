@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
-| **Last updated** | 2026-12-08 |
-| **Last repository scan** | 2026-12-08 18:02 IST (start of the "logging option b" request: no manual file changes) |
+| **Last updated** | 2026-12-09 |
+| **Last repository scan** | 2026-12-09 16:21 IST (start of the "items 45 to 47 answered" request: no manual file changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -16,25 +16,25 @@
 
 | Item | State |
 |---|---|
-| Stage | Implementation; **Phase 1 complete (2026-12-04)**; **Phase 2 complete (2026-12-08)** |
-| Active phase | Phase 2 ✅ done 2026-12-08 (before the user's 19:00 IST deadline): tasks 2.1 to 2.5 and acceptance criteria 1 to 4, evidence in [phases.md](phases.md#phase-2--asynchronous-processing). Next: Phase 3, secure OTP service, not started (needs the user's go-ahead) |
-| Phase progress | Phases 1 and 2 ✅ Done; phases 3–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `publish()`, `deliver()`, the Celery tasks and `/api/v1/notifications/` (POST stores and queues, answers 202 with the status at that moment, normally `QUEUED`, and never calls the provider; GET list with filters; GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider` (with `FAKE_PROVIDER_LATENCY_MS`), `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. **Phase 2:** `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`); `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities, `check_matches_enums()`); `apps/notifications/retry.py` (retry cap check); both checks run in `NotificationsConfig.ready()`; `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`); `docker/redis/redis.conf`. **Workers run in Docker:** `worker-otp` (queue `otp`, concurrency 4, prefetch 1) and `worker-bulk` (`bulk,maintenance`, concurrency 8, prefetch multiplier 4), image `notifyx-app:dev` from `Dockerfile`, stop grace 40 s. `load_tests/isolation_check.py` for the 2.5 check. **Logging (interim):** `apps.*` loggers print the event plus its fields as key=value (`apps/core/logging.py`, `LOGGING` in base.py, `LOG_LEVEL`), in the API and the workers; structlog replaces it in Phase 5 |
-| Tests | **Test files are temporary** (rules.md golden rule 8, 2026-12-08): run, deleted and reported within the request that made them. The Phase 1 suite in `tests/` stays (item 33, user decision): 608 tests after 2.3 (the 4 `send_now` cases were removed with the function; 7 tests updated to the async flow), all passing. Run it with `python -m pytest` (`pytest.exe` is blocked by Smart App Control); it needs Redis |
+| Stage | Implementation; **Phase 1 complete (2026-12-04)**; **Phase 2 complete (2026-12-08)**; **Phase 3 complete (2026-12-09)** |
+| Active phase | Phase 3 ✅ done 2026-12-09: tasks 3.1 to 3.6 and acceptance criteria 1 to 6 (evidence in [phases.md](phases.md#phase-3--secure-otp-service)); its three design choices were confirmed by the user and written into architecture.md as D17 to D19. Next: Phase 4, reliability and fault tolerance, not started (needs the user's go-ahead) |
+| Phase progress | Phases 1, 2 and 3 ✅ Done; phases 4–6 ⬜ Not started ([phases.md](phases.md#progress)) |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `publish()`, `deliver()`, the Celery tasks and `/api/v1/notifications/` (POST stores and queues, answers 202 with the status at that moment, normally `QUEUED`, and never calls the provider; GET list with filters; GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider` (with `FAKE_PROVIDER_LATENCY_MS`), `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. **Phase 2:** `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`); `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities, `check_matches_enums()`); `apps/notifications/retry.py` (retry cap check); both checks run in `NotificationsConfig.ready()`; `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`); `docker/redis/redis.conf`. **Workers run in Docker:** `worker-otp` (queue `otp`, concurrency 4, prefetch 1) and `worker-bulk` (`bulk,maintenance`, concurrency 8, prefetch multiplier 4), image `notifyx-app:dev` from `Dockerfile`, stop grace 40 s. `load_tests/isolation_check.py` for the 2.5 check. **Logging (interim):** `apps.*` loggers print the event plus its fields as key=value (`apps/core/logging.py`, `LOGGING` in base.py, `LOG_LEVEL`), in the API and the workers; structlog replaces it in Phase 5 **Phase 3:** `apps/otp` (startapp; `conf.py` startup check, `store.py` Redis keyspace and two Lua scripts, `services.py` send/deliver/verify, serializers, views, urls) behind `POST /api/v1/otp/send/` (202) and `POST /api/v1/otp/verify/` (200); `apps/core/crypto.py` (HMAC, Fernet, recipient hash), `apps/core/redis.py` (one client per Redis db, 2 s timeouts, 1 retry on connection errors), `apps/clients/throttles.py` (per-client fixed-window rate limits on every endpoint, Redis db 1); `Notification.otp_challenge_id` and `expires_at`; `deliver()` hooks (`extra_context`, `after_send`, `DeliveryCancelled`); system template `otp_default`; `RedactSecretsFilter` on the console log handler |
+| Tests | **Test files are temporary** (rules.md golden rule 8, 2026-12-08): run, deleted and reported within the request that made them. The Phase 1 suite in `tests/` stays (item 33, user decision): 608 tests, all passing on 2026-12-09 (2 assertions updated for Phase 3: the API docs list the 2 OTP endpoints; the template 'saves nothing' check is scoped to the client, because migration email_templates 0002 seeds a system template). Phase 3 had 59 temporary tests: all passed, then deleted. Run the suite with `python -m pytest` (`pytest.exe` is blocked by Smart App Control); it needs Redis |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | **The user commits Phase 2 themselves** (they said they will commit manually; the assistant runs no git). Item 41 (local ports, not answered). A go-ahead for Phase 3. Item 39 (per-task DB reconnect; before the Phase 6 benchmarks). Item 29 (not blocking) |
+| Waiting on the user | **The user commits Phase 3 themselves** (the assistant runs no git). A go-ahead for Phase 4. Item 41 (local ports, not answered). Item 39 (per-task DB reconnect; before the Phase 6 benchmarks). Item 29 (not blocking) |
 
 ## 2. Repository snapshot
 
-Kept up to date with each request; last checked against the real tree on 2026-12-08 during the Phase 2 recheck (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.coverage`).
+Kept up to date with each request; last checked against the real tree on 2026-12-09 after Phase 3 (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.coverage`).
 
 ```text
 notifyX/                              # repository root (contains .git)
-├── .env.example                      # DJANGO_ENV removed; DJANGO_SETTINGS_MODULE explained
+├── .env.example                      # DJANGO_ENV removed; DJANGO_SETTINGS_MODULE explained; Phase 3: REDIS_CACHE_URL, REDIS_OTP_URL, REDIS_RETRY_ATTEMPTS, THROTTLE_RATE_*, OTP_* (keys empty: derived in development)
 ├── .gitignore                        # + .ruff_cache/, .pytest_cache/, .coverage, htmlcov/
 ├── .pre-commit-config.yaml           # pre-commit-hooks v6.0.0 + ruff-pre-commit v0.17.6
 ├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
-├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS
+├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS; Phase 3: workers get REDIS_CACHE_URL and REDIS_OTP_URL on the redis service
 ├── docker/redis/redis.conf           # task 2.1: maxmemory-policy noeviction, appendonly yes, appendfsync everysec, dir /data
 ├── Dockerfile                        # task 2.4: python:3.14-slim (3.14.10), requirements/production.txt, non-root user notifyx; dev worker image notifyx-app:dev
 ├── .dockerignore                     # task 2.4: .env, .git, .venv, caches, documentation/, tests/, load_tests/ stay out of the image
@@ -49,40 +49,41 @@ notifyX/                              # repository root (contains .git)
 │   ├── phases.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra)
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra); + cryptography 51.0.1, cffi 2.1.1, pycparser 3.12 (Phase 3, user-approved)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
 │   ├── __init__.py                   # exposes celery_app (task 2.1)
 │   ├── celery.py                     # task 2.1: Celery("notifyx"), CELERY_* settings, autodiscover; defaults to production settings
-│   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/), api/schema/, api/docs/; handler404/handler500
+│   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/), api/schema/, api/docs/; handler404/handler500; api/v1/otp/ (Phase 3)
 │   ├── wsgi.py · asgi.py             # default config.settings.production
 │   └── settings/
 │       ├── __init__.py
-│       ├── base.py                   # shared; reads env via decouple; rest_framework, django_filters + apps.*; REST_FRAMEWORK (JSON only, handler, pagination, DjangoFilterBackend); RequestIDMiddleware first; CELERY_* block + RETRY_BACKOFF_MAX_SECONDS (task 2.1), imports apps.notifications.routing; FAKE_PROVIDER_LATENCY_MS (2.5); CELERY_WORKER_REDIRECT_STDOUTS False (recheck); LOG_LEVEL + LOGGING: KeyValueFormatter on the `apps` logger, propagate False (item 40)
-│       ├── development.py            # DEBUG default True
-│       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider (latency 0), dummy AWS env, OTP TTL 5 s; LOGGING: `apps` logger without handlers, propagates to root for caplog
+│       ├── base.py                   # shared; reads env via decouple; rest_framework, django_filters + apps.*; REST_FRAMEWORK (JSON only, handler, pagination, DjangoFilterBackend); RequestIDMiddleware first; CELERY_* block + RETRY_BACKOFF_MAX_SECONDS (task 2.1), imports apps.notifications.routing; FAKE_PROVIDER_LATENCY_MS (2.5); CELERY_WORKER_REDIRECT_STDOUTS False (recheck); LOG_LEVEL + LOGGING: KeyValueFormatter on the `apps` logger, propagate False (item 40); Phase 3: apps.otp installed, DEFAULT_THROTTLE_CLASSES/RATES, REDIS_* + CACHES (db 1), OTP_* block, RedactSecretsFilter on the console handler
+│       ├── development.py            # DEBUG default True; derives OTP_HASH_SECRET and OTP_ENCRYPTION_KEY from SECRET_KEY when .env has none (architecture D17)
+│       ├── test.py                   # MD5 hasher, Redis db 10–12, never-eager Celery, fake provider (latency 0), dummy AWS env, OTP TTL 5 s; LOGGING: `apps` logger without handlers, propagates to root for caplog; Phase 3: REDIS_CACHE_URL db 11 (CACHES built from base), fixed test-only OTP keys
 │       └── production.py             # existing DEBUG/ALLOWED_HOSTS checks + security block
 ├── apps/
 │   ├── __init__.py
 │   ├── email_templates/              # task 1.5; label email_templates (D11)
 │   │   ├── models.py                 # EmailTemplate (+ EmailTemplateQuerySet.latest_active); unique (api_client, name, version) nulls_distinct=False; body + version>=1 checks
 │   │   ├── rendering.py              # ImmutableSandboxedEnvironment x2 (HTML autoescape / text), StrictUndefined; validate_template, render_email, RenderedEmail
-│   │   ├── services.py               # create_template, create_version (row lock, then max+1), resolve
+│   │   ├── services.py               # create_template, create_version (row lock, then max+1), resolve; resolve() falls back to system templates, the client's own wins (FR-3.6)
 │   │   ├── serializers.py · views.py (EmailTemplateViewSet) · urls.py (SimpleRouter) · admin.py (view-only)
-│   │   └── migrations/0001_create_emailtemplate.py
+│   │   └── migrations/0001_create_emailtemplate.py · 0002_seed_otp_default_template.py (data: system otp_default v1)
 │   ├── clients/                      # task 1.4; label clients
 │   │   ├── models.py                 # APIClient (name unique, key_prefix idx, key_hash, from_email "", is_active, last_used_at)
 │   │   ├── services.py               # generate_api_key, hash_api_key, create_client, get_client_for_key, rotate_key, deactivate, touch_last_used
 │   │   ├── authentication.py         # ApiKeyAuthentication ("Authorization: Api-Key nx_<8hex>_<43>")
 │   │   ├── schema.py                 # drf-spectacular extension: the ApiKeyAuth security scheme (loaded in apps.py ready())
+│   │   ├── throttles.py              # Phase 3: ClientRateThrottle (per client and throttle_scope, atomic fixed window in Redis db 1, allows requests if Redis is down), parse_rate, check_rates (ClientsConfig.ready())
 │   │   ├── admin.py                  # no add/delete; deactivate + rotate actions (keys shown once, no-store)
 │   │   ├── templates/admin/clients/apiclient/rotated_keys.html
 │   │   ├── management/commands/create_api_client.py
 │   │   └── migrations/0001_create_apiclient.py
 │   ├── core/                         # task 1.3; label core; no tables
 │   │   ├── apps.py · models.py (UUIDModel, TimeStampedModel)
-│   │   ├── exceptions.py             # NotifyXError, NotFound, TemplateError, ServiceUnavailable, InvalidTransition, exception_handler
+│   │   ├── exceptions.py             # NotifyXError, NotFound, TemplateError, ServiceUnavailable, InvalidTransition, exception_handler; Phase 3: RateLimited (Retry-After), OTPError, OTPInvalid, OTPExpired, OTPAttemptsExceeded; NotifyXError.response_headers()
 │   │   ├── middleware.py             # RequestIDMiddleware (X-Request-ID)
 │   │   ├── pagination.py             # DefaultCursorPagination (-created_at, 50, max 200)
 │   │   ├── viewsets.py               # ClientScopedViewSet (client_field="api_client")
@@ -90,7 +91,17 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── serializers.py            # api_time_zone(), APIDateTimeField, APIModelSerializer (API timestamps in IST, +05:30)
 │   │   ├── parsers.py                # SafeJSONParser: DRF JSONParser + 32-level nesting limit (deep JSON was a 500)
 │   │   ├── views.py                  # not_found / server_error (JSON envelope)
-│   │   └── logging.py                # item 40: KeyValueFormatter (message + extras as key=value, line breaks escaped); interim until structlog (Phase 5)
+│   │   ├── crypto.py                 # Phase 3: hmac_sha256_hex, constant_time_equals, recipient_hash (32 hex), encrypt/decrypt (Fernet, OTP_ENCRYPTION_KEY), DecryptionError
+│   │   ├── redis.py                  # Phase 3: otp_redis() db 2, cache_redis() db 1, client_for(url) cached; 2 s timeouts, REDIS_RETRY_ATTEMPTS on connection errors only
+│   │   └── logging.py                # item 40: KeyValueFormatter (message + extras as key=value, line breaks escaped); interim until structlog (Phase 5); Phase 3: RedactSecretsFilter
+│   ├── otp/                          # Phase 3 (startapp); name apps.otp, label otp; no tables
+│   │   ├── apps.py                   # ready() runs conf.check_settings()
+│   │   ├── conf.py                   # startup check: keys (length, Fernet, differ), TTL range, attempts, cooldown, hourly cap, purposes
+│   │   ├── store.py                  # Redis db 2 keyspace (architecture §8); Lua: issue (limits + invalidate + create), record_attempt; consume, discard, delivery_token, discard_delivery_copy
+│   │   ├── services.py               # generate_otp, hash_otp, verify_otp_hash, is_expired; send_otp, deliver_otp, verify_otp
+│   │   ├── serializers.py · views.py (OtpSendView, OtpVerifyView; throttle scopes otp_send, otp_verify) · urls.py
+│   │   ├── models.py · admin.py      # one-line placeholders (state lives in Redis)
+│   │   └── migrations/__init__.py
 │   ├── providers/                    # task 1.7 (startapp); name apps.providers, label providers; no models yet
 │   │   ├── base.py                   # EmailMessage (repr hides PII), SendResult, EmailProvider protocol, ProviderError → Transient/Permanent (.code)
 │   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; waits FAKE_PROVIDER_LATENCY_MS per send (2.5); failure injection in Phase 4
@@ -104,13 +115,13 @@ notifyX/                              # repository root (contains .git)
 │       ├── enums.py                  # Status (8), Kind, Priority; TRANSITIONS table; can_transition()
 │       ├── routing.py                # task 2.2: queue/task names, TASK_QUEUES (own direct exchange each), TASK_ROUTES, TASK_FOR_KIND, PRIORITY_STEPS [0,3,6], BROKER_PRIORITY; check_matches_enums(); imports only kombu and django.core.exceptions at the top
 │       ├── retry.py                  # task 2.1: check_retry_cap() (calculate_retry_delay in Phase 4)
-│       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs)
-│       ├── services.py               # create_notification() (+ on_commit publish), publish(), transition(), deliver(); send_now() removed in 2.3
-│       ├── tasks.py                  # task 2.3: send_email (bulk), send_otp_email (otp, Phase 3 stub); both call services.deliver()
+│       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs); Phase 3: otp_challenge_id, expires_at (nullable) + check notification_otp_fields_only_for_otp
+│       ├── services.py               # create_notification() (+ on_commit publish), publish(), transition(), deliver(); send_now() removed in 2.3; Phase 3: create_otp_notification(), cancel(reason), DeliveryCancelled, deliver(extra_context=, after_send=)
+│       ├── tasks.py                  # task 2.3: send_email (bulk) → services.deliver(); send_otp_email (otp) → apps.otp.services.deliver_otp() (Phase 3)
 │       ├── serializers.py            # create input (32 KB / no-NUL context), 202 shape, detail/list shape (no context)
 │       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = IST (changed 2026-11-26)
-│       ├── views.py (NotificationViewSet; POST stores and queues, answers QUEUED) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only)
-│       └── migrations/0001_create_notification.py
+│       ├── views.py (NotificationViewSet; POST stores and queues, answers QUEUED) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only) · throttle_scope notifications
+│       └── migrations/0001_create_notification.py · 0002_add_otp_fields.py
 ├── tests/
 │   ├── __init__.py
 │   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client, client fixtures, order_receipt_template, fake_provider, notification_payload
@@ -123,7 +134,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── reliability/ · e2e/           # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6; how to run the isolation check
-├── load_tests/isolation_check.py     # task 2.5: 1,000 bulk + 10 OTP-kind emails on the dev stack, prints OTP queue wait and the bulk backlog; DEBUG only
+├── load_tests/isolation_check.py     # task 2.5: 1,000 bulk + 10 OTP-kind emails on the dev stack, prints OTP queue wait and the bulk backlog; DEBUG only; Phase 3: the OTPs are real (send_otp), not rows written directly
 └── .env                              # created by the user from .env.example (gitignored; never read)
 ```
 
@@ -233,6 +244,8 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-12-08 | **Queue dashboard deferred** (item 38): the user wants one, but only after every phase is done ("baad mei sochenge"). No Flower or other dashboard until then | this file §4 item 38 |
 | 2026-12-08 | **Task 2.4 decisions** (item 36 answered "a"). A development `Dockerfile` now (python:3.14-slim, `requirements/production.txt`, non-root, no gunicorn), to become the Phase 6 multi-stage image; `.dockerignore` keeps `.env` and tests out. The workers use the host's PostgreSQL through `host.docker.internal` (the development database, shared with the native API), Redis and Mailpit by service name; `env_file: .env` with Docker overrides. Concurrency from `WORKER_OTP_CONCURRENCY`/`WORKER_BULK_CONCURRENCY` (4/8, compose-only, in `.env.example` and architecture §13). `restart: unless-stopped`. Flower (optional) not added: item 38 | Dockerfile, .dockerignore, docker-compose.yml |
 | 2026-12-08 | **`packaging==26.3` moved from development.txt to base.txt.** kombu's `redis` extra requires it (exact pin) and its Redis transport imports it; the production install lacked it, so the first worker containers crashed with `ModuleNotFoundError: packaging`. Locally it came with pre-commit. Same package and version, no new dependency (like PyYAML in 1.8) | requirements/ |
+| 2026-12-09 | **Phase 3 choices confirmed** (items 45 to 47): 45 "haan": development derives the OTP keys from `SECRET_KEY` when `.env` has none, production requires them (D17). 46 "haan": per-client rate limits are a redis-py fixed-window DRF throttle that allows requests if Redis db 1 is down (D18). 47 "abhi nahi, taaki purana output same rahe": system templates stay out of `GET /api/v1/templates/` (D19). Phase 3 closed | architecture.md §8, §12.1, §13, §15; rules.md §3.1; phases.md |
+| 2026-12-09 | **Phase 3 go-ahead** (user: "Go", all four ask-first items yes): `cryptography` 51.0.1 added (+ cffi 2.1.1, pycparser 3.12); OTP design D6 confirmed (HMAC hash + Fernet delivery copy, IDs-only tasks; open item 4); `apps/otp` created with `manage.py startapp`; own Redis client retry setting (`REDIS_RETRY_ATTEMPTS`, default 1, connection errors only). Also asked: no other API may break, check the code before and after, professional optimized code | phases.md Phase 3, this file §6 |
 | 2026-12-08 | **Task 2.3 decisions** (user: "Go with your proposals", items 32 and 35). `publish()` writes `PENDING → QUEUED` first, then sends the task, so a fast worker never finds the row `PENDING`; on a broker error it logs WARNING `notification_publish_failed` (IDs and the error class only) and leaves the row `QUEUED` without a task (Phase 2 known gap, closed by the Phase 4 outbox). `CELERY_TASK_PUBLISH_RETRY = False`: measured 4.2 s to fail against a dead port on Windows (`localhost` tries ::1 and 127.0.0.1 at 2 s each). The task carries the ID only; queue from `routing.TASK_FOR_KIND[kind]`; priority only for STANDARD. `create_notification()` registers publish with `transaction.on_commit` (plain values only). Kept Phase 1 tests updated to the async flow; the `send_now` tests removed. architecture.md §5.1, §6, §9 and §10 example updated | apps/notifications/, config/settings/base.py, architecture.md |
 | 2026-12-08 | **Findings during 2.3.** Celery autodiscovery is lazy: `tasks.py` is imported when a worker starts, not by the API (it publishes by name). An embedded test worker sets the root log level to ERROR in the test process, so a temporary worker check must restore logging. redis-py 8 defaults to 10 retries: a plain `ping()` to a dead port took 48.6 s, so the Phase 3 Redis client (`apps/core/redis.py`) needs its own retry setting | this file |
 | 2026-12-08 | **Task 2.1/2.2 details.** Celery app name `notifyx`; `config/celery.py` defaults to `config.settings.production`, like `wsgi.py` (a server process); development sets it explicitly. Settings: JSON only, `task_ignore_result`, `result_backend` None, `acks_late`, `reject_on_worker_lost`, soft/hard limits 25/30 s, `broker_connection_retry_on_startup`; transport options `visibility_timeout` 3600, `socket_timeout`/`socket_connect_timeout` 2 s (rules §7.4), `priority_steps` [0, 3, 6]. Task events (`worker_send_task_events`) wait for Phase 5 and `beat_schedule` for Phase 4. Queues: each has its own direct exchange with routing key = name; default queue `bulk`; `task_create_missing_queues` off. Priorities: HIGH 0, NORMAL 3, LOW 6 (Redis serves 0 first; verified with real Redis). `routing.py` imports only kombu, because `base.py` imports it while settings load. `RETRY_BACKOFF_MAX_SECONDS` (600) added now for the startup check, which runs in `NotificationsConfig.ready()`. No new dependency | config/, apps/notifications/, docker/redis/redis.conf, .env.example |
@@ -245,7 +258,7 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 1. ~~Restructure the scaffold to the target layout (architecture.md §12.2) as Phase 1 task 1.1.~~ Approved and done 2026-11-20.
 2. ~~`requirements.txt` changes: remove `channels`, pin `psycopg` and `python-decouple`, split into `base` / `development` / `production`.~~ Approved and done 2026-11-20.
 3. ~~App label `email_templates` instead of the overview's `templates` (D11).~~ Confirmed by the user 2026-11-26.
-4. OTP protection design: HMAC hash for verification plus a Fernet-encrypted delivery copy in Redis; broker messages carry IDs only (D6).
+4. ~~OTP protection design: HMAC hash for verification plus a Fernet-encrypted delivery copy in Redis; broker messages carry IDs only (D6).~~ Confirmed by the user 2026-12-09 and built in Phase 3.
 5. Additions beyond the overview: `DeadLetter` model (D8), `Idempotency-Key` header (FR-2.3), SES `notification_id` tag (D12).
 6. Whether to add testing notes to `NotifyX_Project_Overview.md`. It was left untouched because rules.md treats it as read-only.
 7. Whether to add a `CLAUDE.md` that points AI assistants to `rules.md`, `memory.md` and `phases.md`.
@@ -310,6 +323,10 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 42. **The API's test render has no CPU limit.** Every POST test-renders the template in the API process; the sandbox does not cap CPU time, and only the worker's render is bounded (25/30 s task limits). Options for later: gunicorn's worker timeout (Phase 6) or a render budget. Noted, not urgent.
 43. **Exceptions in the `on_commit` callback.** rules §5 says to catch exceptions inside the callback; §7.4 says publish callbacks catch broker errors. `publish()` catches broker errors only, so a database error there becomes a 500 after the commit (the row stays `PENDING`). Revisit with the Phase 4 outbox fast path.
 44. **Later-phase notes from the recheck.** Redis has no `maxmemory` (0 = unlimited), so `noeviction` never triggers: size it in Phase 6. `TEST_REDIS_URL` is read by test settings but no longer documented (removed with the testing docs, user decision). The OpenAPI POST operation has no description and some component descriptions mention doc sections or phases: polish in 6.4. Celery beat (Phase 4) needs a writable schedule file (noted in phases.md 4.6).
+45. ~~**Development OTP keys (Phase 3, to confirm).** When `.env` has no `OTP_HASH_SECRET` / `OTP_ENCRYPTION_KEY`, `development.py` derives both from `SECRET_KEY` (HMAC-SHA256 with separate labels), so the existing `.env` keeps working and the API and the Docker workers agree. Production has no fallback: `OtpConfig.ready()` refuses to start without real keys. architecture.md §13 still says "required"; write the dev fallback there if the user agrees, or the user adds both keys to `.env` (commands in `.env.example`) and the fallback is removed.~~ Answered 2026-12-09: "haan". Written into architecture.md D17 and §13.
+46. ~~**Rate-limit design (Phase 3, to confirm).** `ClientRateThrottle` is a DRF throttle with scopes, but counts with redis-py (`INCR` + `EXPIRE NX` in one round trip, a fixed window) instead of DRF's `ScopedRateThrottle` on Django's cache, which keeps a list of every request time and reads then writes it (memory grows with the rate; parallel requests slip past). Trade-off: up to twice the rate across a window boundary. If Redis db 1 is down, requests are allowed and `throttle_unavailable` is logged (OTP endpoints answer 503 anyway). rules.md §3.1 says throttling uses Django's RedisCache backend; architecture §2 lists redis-py for rate limits. Default rates are proposals: notifications 6000/min, templates 300/min, otp_send 600/min, otp_verify 1200/min per client.~~ Answered 2026-12-09: "haan" (design and default rates). Written into architecture.md D18 and §8, rules.md §3.1.
+47. ~~**System templates in the template API (FR-3.6, to confirm).** Every client can now use the system `otp_default` template (OTP emails; also `POST /notifications/` with `template: otp_default`, which needs `code` and `expires_in_minutes` in context), and a client's own `otp_default` overrides it. `GET /api/v1/templates/` still lists only the client's own templates, unchanged. Listing system templates there would change that API's output: the user's call.~~ Answered 2026-12-09: "abhi nahi, taaki purana output same rahe" (not now, so the old output stays the same). Written into architecture.md D19.
+48. **Notes from Phase 3 (no action needed now).** OTP verification counts every attempt, right or wrong: attempts past `OTP_MAX_ATTEMPTS` are refused without a comparison and delete the challenge (so a client flooding its own challenge can kill it). A code whose delivery copy this worker can't decrypt (API and worker keys differ) fails as `unhandled_error`. If the database fails after the Redis challenge is created, the client gets 500 and the cooldown still runs (the orphan challenge expires; nobody has its code). The issue Lua script builds the previous challenge's keys itself: fine for this standalone Redis, not for Redis Cluster. The dev database now has the client `phase3-acceptance` and its test rows (acceptance run; its key was rotated and discarded).
 35. ~~**Phase 1 tests that expect a synchronous send (raised 2026-12-08 while explaining 2.3).** Task 2.3 makes POST answer before the email goes out and removes `send_now()`, so these kept tests will fail: in `tests/api/test_notification_api.py`, `test_create_sends_and_returns_202_with_the_result`, `test_the_sent_email_is_the_rendered_template`, `test_a_failed_send_still_answers_202_and_get_shows_why` and `test_detail_returns_the_contract_fields`; both tests in `tests/security/test_delivery_privacy.py`; the two `send_now` tests in `tests/unit/test_deliver.py`. Proposed: update them to the new behavior (POST answers `QUEUED`; the send is checked by calling `deliver()`), and delete only the `send_now` tests with the function.~~ Approved 2026-12-08 and done in 2.3.
 32. ~~**Publish order for task 2.3.** architecture.md §5.1 and §9 publish the task first, then move `PENDING → QUEUED`. A fast worker can run before the row is `QUEUED`: `deliver()` sees `PENDING`, does nothing, and the row then stays `QUEUED` forever. Proposed: move `PENDING → QUEUED` first, then publish (as `send_now()` does today); on a broker error, log a WARNING and leave the row `QUEUED` (the Phase 2 known gap; the Phase 4 outbox relay can still publish it). Also proposed: no Celery publish retries in the API (`task_publish_retry` off), because the default 3 retries with 2 s socket timeouts could hold a POST about 8 s while Redis is down. Needs an architecture.md §5.1/§9 wording edit (ask-first). Not yet asked.~~ Approved 2026-12-08 and implemented in 2.3 (see §3).
 
@@ -335,13 +352,50 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 1. ~~The user commits task 1.8 + Phase 1 completion, restarts `runserver` and opens http://localhost:8000/api/docs/. Item 29 stays open (not blocking).~~ Superseded: Phase 1 was committed by the user; the open commit is now Phase 2.
 1a. ~~Commit task 1.7~~ done by the user 2026-12-04 (`0ccb72b`, pre-commit hooks passed).
 2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
-3. **Phase 2 ✅ done 2026-12-08.** Next: Phase 3 (secure OTP service) when the user says so. Its first ask-first items: `cryptography` (Fernet) as a new dependency, the OTP design (open item 4), the `apps/otp` app (startapp), and a Redis client with its own retry setting (redis-py defaults to 10 retries).
+3. ~~Phase 2 ✅ done 2026-12-08; Phase 3 when the user says so.~~ **Phase 3 ✅ done 2026-12-09** (items 45 to 47 answered the same day). Next: the user commits Phase 3; then Phase 4 (reliability: outbox, retries, dead letters, stale-lease recovery) when the user says so. Its first ask-first items will be listed before any code.
 3a. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04; Phase 2 done 2026-12-08 (item 3).
 4. ~~Open (asked 2026-12-08): the TDD rule (rules.md golden rule 8, §2.1, §10) and prd.md FR-9.4 / NFR-Q1–Q5 still require tests at every layer. Whether to relax them too is the user's call; prd.md edits are ask-first.~~ Resolved 2026-12-08: all testing rules removed; test files are temporary (§3).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-09: Phase 3 choices confirmed (items 45 to 47); Phase 3 done
+
+**Asked:** "45. haan, 46. haan, 47. abhi nahi, taaki purana output same rahe".
+
+**Scan:** no manual changes (16:21 IST).
+
+**Modified (docs only, no code):** [architecture.md](architecture.md) (§8 db 1 row: rate-limit counters; §12.1 `apps/otp` block matches the real files: `conf.py` added, `ratelimit.py` dropped because the issue script checks the limits; §13 `OTP_HASH_SECRET` and `OTP_ENCRYPTION_KEY` rows: required in production, derived in development; §15 new decisions D17, D18, D19), [rules.md](rules.md) (§3.1: the "Cache / throttling" row split into "Cache" and "API rate limits"), [phases.md](phases.md) (Phase 3 ✅ Done; the three "to confirm" notes now point to D17 to D19). "Last updated" set to 2026-12-09 in all three.
+
+**Definition of done for Phase 3:** every task ticked, all six acceptance criteria demonstrated (previous entry), `ruff check .` and `ruff format --check .` clean (132 files), `makemigrations --check` no changes, new settings in `.env.example` and architecture §13, deviations agreed and written back (this entry), no secrets committed or logged, status updated. `python -m pytest`: 608 passed. Line endings (CRLF) and the em-dash count of the edited docs checked: no em-dash added.
+
+**Open:** the user commits Phase 3; Phase 4 go-ahead; items 41, 39, 29 unchanged.
+
+### 2026-12-09: Phase 3, secure OTP service
+
+**Asked:** "Go" for Phase 3 with the four ask-first items approved (1 `cryptography`, 2 the OTP design, 3 the `apps/otp` app made with Django's command, 4 the Redis retry setting). No other API may break; check the code before and after; professional, optimized code; explain the result line by line with a diagram.
+
+**Scan:** no manual changes (start of the request, 15:03 IST). Before any change, the whole tree (145 files, without `.git`, `.venv`, `.env`, caches) was copied to the scratchpad as the "before" state, and the baseline was recorded: 608 tests passed, ruff clean, no missing migrations, OpenAPI schema saved (510 lines).
+
+**Created:** [apps/otp/](../apps/otp/) (`manage.py startapp otp apps/otp`; the generated `tests.py` was deleted; `apps.py`, `conf.py`, `store.py`, `services.py`, `serializers.py`, `views.py`, `urls.py`, placeholder `models.py` and `admin.py`), [apps/core/crypto.py](../apps/core/crypto.py), [apps/core/redis.py](../apps/core/redis.py), [apps/clients/throttles.py](../apps/clients/throttles.py), migrations [email_templates 0002](../apps/email_templates/migrations/0002_seed_otp_default_template.py) (made with `makemigrations --empty`) and [notifications 0002](../apps/notifications/migrations/0002_add_otp_fields.py).
+
+**Modified:** [requirements/base.txt](../requirements/base.txt) (3 pins), [config/settings/base.py](../config/settings/base.py), [development.py](../config/settings/development.py), [test.py](../config/settings/test.py), [config/urls.py](../config/urls.py), [apps/core/exceptions.py](../apps/core/exceptions.py), [apps/core/logging.py](../apps/core/logging.py), [apps/clients/apps.py](../apps/clients/apps.py), [apps/email_templates/services.py](../apps/email_templates/services.py) and [views.py](../apps/email_templates/views.py), [apps/notifications/models.py](../apps/notifications/models.py), [services.py](../apps/notifications/services.py), [tasks.py](../apps/notifications/tasks.py), [views.py](../apps/notifications/views.py), [docker-compose.yml](../docker-compose.yml), [.env.example](../.env.example), [load_tests/isolation_check.py](../load_tests/isolation_check.py) and [README.md](../load_tests/README.md), two kept tests ([test_api_docs.py](../tests/api/test_api_docs.py): the 2 OTP endpoints added to the expected list, as its docstring asks; [test_template_services.py](../tests/unit/test_template_services.py): "saves nothing" scoped to the client), [phases.md](phases.md) (Phase 3 ticked with evidence, status 🟨), [architecture.md](architecture.md) §13 (rows for `REDIS_RETRY_ATTEMPTS`, `THROTTLE_RATE_*`, `OTP_PURPOSES`; no decision changed).
+
+**Decisions:** see §3 (2026-12-09) and the choices to confirm, items 45 to 47.
+
+**Commands and results:**
+- `pip install cryptography==51.0.1 cffi==2.1.1 pycparser==3.12` into `.venv`: Fernet works (Smart App Control did not block it). The worker image has cryptography 51.0.1 too.
+- `ruff check .`, `ruff format --check .` (132 files), `makemigrations --check`, `manage.py check`: all clean. `migrate` on the dev database applied both new migrations.
+- `docker compose up -d --build worker-otp worker-bulk`: both workers ready; the API and the workers have the same OTP key fingerprints (keys never printed), workers on `redis:6379/2`.
+- Kept suite: 608 passed before, 2 failed after the first change (both the expected updates above), then 608 passed; with the 59 temporary tests, 667 passed; after deleting them, 608 passed.
+- Temporary tests (4 files: unit, api, integration, security; deleted with their .pyc files): 59 passed. 20 parallel wrong codes gave exactly 4 `otp_invalid`; 10 parallel right codes gave exactly 1 success; the code was absent from Redis dbs 10–12, the broker message, every table, every log record and every response.
+- Live acceptance (scratchpad script, API `runserver 127.0.0.1:8001`, port 8000 belongs to another project; workers on SMTP; Mailpit): criteria 1 to 6 passed (details in phases.md). The server was stopped afterwards.
+- `isolation_check.py --bulk 200 --otp 5` with the workers on the fake provider (500 ms): 5 real OTPs sent while 149 standard emails still waited, 0 failed, exit 0 (noted, not claimed). The workers were then put back on SMTP.
+- Redis unreachable: our client fails after 2.0 s (`service_unavailable`), redis-py's default client after 26.0 s on this machine.
+- Before/after check: OpenAPI schema 0 lines removed, 99 added (only `/api/v1/otp/send/`, `/api/v1/otp/verify/` and their 4 components). `diff -r` against the before copy: 19 files modified, 6 new paths, nothing deleted; every removed line was reviewed (docstrings, the `deliver()` refactor, the `resolve()` query, test settings `CACHES`, the 2 test assertions).
+
+**Open:** items 45 to 47; the user commits Phase 3; items 41, 39, 29 unchanged.
 
 ### 2026-12-08: Interim logging with IDs (item 40)
 

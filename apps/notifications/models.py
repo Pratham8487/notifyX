@@ -13,8 +13,9 @@ class Notification(UUIDModel, TimeStampedModel):
     notification (PRD FR-3.4). The status changes only through services.transition(), which
     also writes the lifecycle timestamps with the database clock.
 
-    Columns for later phases arrive with them: otp_challenge_id and expires_at (Phase 3),
-    idempotency_key and request_fingerprint (Phase 4), delivered_at (Phase 5).
+    An OTP notification also carries its challenge ID and expiry, never the code (FR-4.2).
+    Columns for later phases arrive with them: idempotency_key and request_fingerprint
+    (Phase 4), delivered_at (Phase 5).
     """
 
     # PROTECT: clients are deactivated, never deleted, and template versions are immutable,
@@ -36,6 +37,10 @@ class Notification(UUIDModel, TimeStampedModel):
     # At most 32 KB (checked by the API). Never contains OTP codes, never logged.
     context = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+
+    # OTP only (Phase 3): the Redis challenge this email delivers, and when its code expires.
+    otp_challenge_id = models.UUIDField(null=True, blank=True, editable=False)
+    expires_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # NULL until the provider accepts the email. Unique, so a webhook maps to one notification.
     provider_message_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
@@ -74,6 +79,12 @@ class Notification(UUIDModel, TimeStampedModel):
             ),
             models.CheckConstraint(
                 condition=Q(priority__in=Priority.values), name="notification_priority_valid"
+            ),
+            # A standard email never carries OTP fields.
+            models.CheckConstraint(
+                condition=Q(kind=Kind.OTP)
+                | Q(otp_challenge_id__isnull=True, expires_at__isnull=True),
+                name="notification_otp_fields_only_for_otp",
             ),
         ]
 

@@ -6,7 +6,7 @@ saved. Business errors are Django ValidationError (400) or NotFound (404).
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import F, Max, Q
 
 from apps.clients.models import APIClient
 from apps.core.exceptions import NotFound
@@ -72,12 +72,17 @@ def create_version(
 
 
 def resolve(api_client: APIClient, name: str) -> EmailTemplate:
-    """Return the latest active version of the client's template `name`. Read-only.
+    """Return the latest active version of template `name` for this client. Read-only.
 
-    Raises NotFound. (System-template fallback arrives in Phase 3, FR-3.6.)
+    The client's own template wins; otherwise the system template of that name, which every
+    client can use (PRD FR-3.6, e.g. `otp_default`). One query. Raises NotFound.
     """
     template = (
-        EmailTemplate.objects.filter(api_client=api_client, name=name).latest_active().first()
+        EmailTemplate.objects.filter(
+            Q(api_client=api_client) | Q(api_client__isnull=True), name=name, is_active=True
+        )
+        .order_by(F("api_client").asc(nulls_last=True), "-version")
+        .first()
     )
     if template is None:
         raise NotFound(TEMPLATE_NOT_FOUND)

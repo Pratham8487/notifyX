@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-12-08 |
+| **Last updated** | 2026-12-09 |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) |
 
 The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) §4. Phases are built **in order**. The overview's advice applies: understand how a notification is created, stored and tracked *before* adding Redis and Celery.
@@ -13,7 +13,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 |---|---|---|---|
 | [1](#phase-1--core-notification-service) | Core notification service | 1 | ✅ Done (2026-12-04) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | ✅ Done (2026-12-08) |
-| [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | ⬜ Not started |
+| [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | ✅ Done (2026-12-09) |
 | [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | ⬜ Not started |
 | [5](#phase-5--monitoring-and-tracking) | Monitoring and tracking | 5 | ⬜ Not started |
 | [6](#phase-6--production-readiness) | Production readiness | 6 | ⬜ Not started |
@@ -171,41 +171,50 @@ Asynchronous design, Celery routing, and OTP isolation with a dedicated worker p
 ### Tasks
 
 **3.1 Configuration and crypto**
-- [ ] Settings: `OTP_TTL_SECONDS` (60–900), `OTP_MAX_ATTEMPTS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR`, `OTP_HASH_SECRET`, `OTP_ENCRYPTION_KEY` (required in production).
-- [ ] `apps/core/crypto.py`: HMAC helper, Fernet helper, recipient hash.
-- [ ] Pure helpers in `apps/otp/services.py`: `generate_otp()`, `hash_otp()`, `verify_otp_hash()`, `is_expired(expires_at, now)`.
+- [x] Settings: `OTP_TTL_SECONDS` (60–900), `OTP_MAX_ATTEMPTS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR`, `OTP_HASH_SECRET`, `OTP_ENCRYPTION_KEY` (required in production), plus `OTP_PURPOSES`. Checked at startup by `OtpConfig.ready()` (`apps/otp/conf.py`). Development derives the two keys from `SECRET_KEY` when `.env` has none (architecture D17, user decision 2026-12-09).
+- [x] `apps/core/crypto.py`: HMAC helper, Fernet helper, recipient hash.
+- [x] Pure helpers in `apps/otp/services.py`: `generate_otp()`, `hash_otp()`, `verify_otp_hash()`, `is_expired(expires_at, now)`.
+- [x] `apps/core/redis.py`: one client per Redis database, 2 s timeouts, `REDIS_RETRY_ATTEMPTS` (default 1) retries on connection errors only (redis-py's default is 10).
 
 **3.2 OTP store** — `apps/otp/store.py`
-- [ ] Keyspace from [architecture.md §8](architecture.md#8-redis-design) on Redis db 2.
-- [ ] Lua script: invalidate previous challenge + create challenge hash + delivery key + active pointer, atomically, with TTL.
-- [ ] Lua script: verify attempt (`EXISTS` → `HINCRBY attempts` → return attempts and hash).
+- [x] Keyspace from [architecture.md §8](architecture.md#8-redis-design) on Redis db 2.
+- [x] Lua script: invalidate previous challenge + create challenge hash + delivery key + active pointer, atomically, with TTL. The same script checks the cooldown and hourly cap first, so a refused request changes nothing.
+- [x] Lua script: verify attempt (`EXISTS` → `HINCRBY attempts` → return attempts and hash). Only the owning client's challenge is counted.
 
 **3.3 Send flow** — `POST /api/v1/otp/send/`
-- [ ] Cooldown (`SET NX EX`) and hourly cap (`INCR`) → `429` + `Retry-After`.
-- [ ] Generate the code with `secrets`; create the challenge; create the `Notification(kind=OTP)` **without the code**, with `otp_challenge_id` and `expires_at`.
-- [ ] Cancel the superseded challenge's notification if still `PENDING`/`QUEUED`.
-- [ ] Redis unavailable → `503 service_unavailable`.
+- [x] Cooldown (`SET NX EX`) and hourly cap (`INCR`) → `429` + `Retry-After`.
+- [x] Generate the code with `secrets`; create the challenge; create the `Notification(kind=OTP)` **without the code**, with `otp_challenge_id` and `expires_at` (migration `notifications 0002`).
+- [x] Cancel the superseded challenge's notification if still `PENDING`/`QUEUED`.
+- [x] Redis unavailable → `503 service_unavailable`.
 
 **3.4 Delivery** — `send_otp_email`
-- [ ] Read the delivery key; missing → `CANCELLED`; otherwise decrypt, render, send, delete the key → `SENT`.
+- [x] Read the delivery key; missing → `CANCELLED`; otherwise decrypt, render, send, delete the key → `SENT`. Built on `services.deliver()` hooks, so standard emails are unchanged.
 
 **3.5 Verify flow** — `POST /api/v1/otp/verify/`
-- [ ] Constant-time compare; success only if `DEL` returns 1 (single use); errors `otp_invalid` (with `attempts_remaining`), `otp_expired`, `otp_attempts_exceeded`.
-- [ ] Challenge bound to the calling client (other clients get `otp_expired`).
+- [x] Constant-time compare; success only if `DEL` returns 1 (single use); errors `otp_invalid` (with `attempts_remaining`), `otp_expired`, `otp_attempts_exceeded`.
+- [x] Challenge bound to the calling client (other clients get `otp_expired`).
 
 **3.6 Rate limiting and templates**
-- [ ] DRF scoped throttles per client for all endpoints (`notifications`, `otp_send`, `otp_verify`, `templates`), backed by Redis db 1.
-- [ ] Data migration seeding the system `otp_default` template.
-- [ ] Logging filter that drops OTP-like fields (interim, until structlog in Phase 5).
+- [x] DRF scoped throttles per client for all endpoints (`notifications`, `otp_send`, `otp_verify`, `templates`), backed by Redis db 1 (`apps/clients/throttles.py`: atomic fixed-window counter; allows requests if Redis db 1 is down; architecture D18, user decision 2026-12-09).
+- [x] Data migration seeding the system `otp_default` template (`email_templates 0002`); `resolve()` falls back to system templates, a client's own template of the same name wins (FR-3.6). `GET /templates/` still lists only the client's own templates (architecture D19, user decision 2026-12-09).
+- [x] Logging filter that drops OTP-like fields (interim, until structlog in Phase 5): `RedactSecretsFilter` on the console handler.
 
 ### Acceptance criteria
 
+All six were run on 2026-12-09 against the live development stack (API on port 8001, Docker workers on SMTP, Mailpit), and again as temporary tests (59 passed, then deleted; rules.md golden rule 8).
+
 1. Full flow: send → code arrives in Mailpit → verify succeeds once; a second verify with the same code fails.
+   *Evidence:* ✅ 2026-12-09: `202`, email "Your verification code" in Mailpit, first verify `200 {"verified": true}`, second `400 otp_expired`.
 2. After 5 wrong codes the challenge is gone, even when the 5 attempts are sent in parallel.
+   *Evidence:* ✅ 2026-12-09: 5 parallel wrong codes over HTTP gave 4 `otp_invalid` and 1 `otp_attempts_exceeded`; the right code then got `otp_expired`. Temporary test: 20 parallel wrong codes gave exactly 4 `otp_invalid`; 10 parallel right codes gave exactly 1 success.
 3. A new send invalidates the previous code; the previous code fails verification.
+   *Evidence:* ✅ 2026-12-09: old code `400 otp_expired`, new code `200`. An unsent superseded email ends `CANCELLED` (`otp_superseded`).
 4. Resend within 60 s returns `429` with `Retry-After`.
+   *Evidence:* ✅ 2026-12-09: first `202`, immediate resend `429 rate_limited`, `Retry-After: 60`.
 5. With the worker stopped until after expiry, the OTP email is **not** sent and the notification ends `CANCELLED`.
+   *Evidence:* ✅ 2026-12-09: `worker-otp` stopped, OTP with a 60 s life, 62 s wait, worker started: `CANCELLED`, `last_error_code otp_expired`, 0 emails in Mailpit.
 6. **Secrecy check passes:** the plaintext code is absent from all Redis keys and values, all DB rows, captured broker messages and captured logs.
+   *Evidence:* ✅ 2026-12-09: on the dev stack, the 4 codes read from Mailpit were absent from Redis db 0–2, the client's notification rows, the worker logs and the API server log. Temporary test: absent from Redis test dbs 10–12 (including the broker message before delivery), every row of every table, every captured log record and every API response.
 
 ### Out of scope
 

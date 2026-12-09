@@ -36,12 +36,8 @@ INSTALLED_APPS = [*INSTALLED_APPS, "tests.testapp"]  # noqa: F405
 # tests and refuses any database below 10.
 TEST_REDIS_URL = config("TEST_REDIS_URL", default="redis://localhost:6379")
 CELERY_BROKER_URL = f"{TEST_REDIS_URL}/10"
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": f"{TEST_REDIS_URL}/11",
-    }
-}
+REDIS_CACHE_URL = f"{TEST_REDIS_URL}/11"  # Django cache and rate limits
+CACHES = {"default": {**CACHES["default"], "LOCATION": REDIS_CACHE_URL}}  # noqa: F405
 REDIS_OTP_URL = f"{TEST_REDIS_URL}/12"
 
 # Never eager (rules.md §3.2).
@@ -75,7 +71,9 @@ os.environ["AWS_DEFAULT_REGION"] = "ap-south-1"
 # OTP: short expiry
 # ============================================================
 
-# OTP_HASH_SECRET and OTP_ENCRYPTION_KEY (Fernet, needs `cryptography`) arrive in Phase 3.
+# Fixed, test-only keys: never the developer's .env values.
+OTP_HASH_SECRET = "test-only-otp-hash-secret-0123456789abcdef"  # noqa: S105
+OTP_ENCRYPTION_KEY = "dGVzdC1vbmx5LWZlcm5ldC1rZXktMDEyMzQ1Njc4OWE="  # noqa: S105 - Fernet format
 OTP_TTL_MIN_SECONDS = 1
 OTP_TTL_SECONDS = 5
 

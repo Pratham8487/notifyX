@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Applies to** | Every contributor: humans and AI coding assistants |
-| **Last updated** | 2026-12-08 |
+| **Last updated** | 2026-12-09 |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [memory.md](memory.md) |
 
 **MUST / MUST NOT** are hard rules. **SHOULD** rules may be broken only with a stated reason in the PR or chat. If a rule conflicts with a request, stop and ask; do not quietly pick one.
@@ -158,7 +158,8 @@ Apply this to every response: code, explanation and discussion.
 | DB driver | psycopg 3 (`psycopg[binary]`) | Pin exact version |
 | Tasks | Celery 5.7.x on Redis | JSON serializer only |
 | Redis client | redis-py 8.x | Use `apps/core/redis.py` factories |
-| Cache / throttling | Django's built-in `RedisCache` backend | No `django-redis` |
+| Cache | Django's built-in `RedisCache` backend | No `django-redis` |
+| API rate limits | `apps.clients.throttles.ClientRateThrottle` (redis-py fixed window, architecture D18) | Set `throttle_scope` on every client-facing view |
 | Filtering | django-filter | For list endpoints |
 | Email templates | Jinja2 `SandboxedEnvironment` | `autoescape=True`, `StrictUndefined` |
 | Crypto | stdlib `secrets`, `hmac`, `hashlib`; `cryptography` (Fernet, X.509) | No hand-rolled crypto |

@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "apps.clients",
     "apps.email_templates",
     "apps.notifications",
+    "apps.otp",
     "apps.providers",
 ]
 
@@ -112,6 +113,15 @@ REST_FRAMEWORK = {
     # DRF's JSONParser plus a 32-level nesting limit (deep JSON was a 500).
     "DEFAULT_PARSER_CLASSES": ["apps.core.parsers.SafeJSONParser"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Per-client limits on every endpoint (PRD FR-1.6): each view names its scope, and a
+    # client over the limit gets 429 with Retry-After. Rates are "<count>/<s|min|hour|day>".
+    "DEFAULT_THROTTLE_CLASSES": ["apps.clients.throttles.ClientRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "notifications": config("THROTTLE_RATE_NOTIFICATIONS", default="6000/min"),
+        "templates": config("THROTTLE_RATE_TEMPLATES", default="300/min"),
+        "otp_send": config("THROTTLE_RATE_OTP_SEND", default="600/min"),
+        "otp_verify": config("THROTTLE_RATE_OTP_VERIFY", default="1200/min"),
+    },
 }
 
 
@@ -243,6 +253,57 @@ RETRY_BACKOFF_MAX_SECONDS = config("RETRY_BACKOFF_MAX_SECONDS", default=600, cas
 
 
 # ============================================================
+# REDIS (architecture.md §8): db 0 broker, db 1 cache and rate limits, db 2 OTP store
+# ============================================================
+
+REDIS_CACHE_URL = config("REDIS_CACHE_URL", default="redis://localhost:6379/1")
+REDIS_OTP_URL = config("REDIS_OTP_URL", default="redis://localhost:6379/2")
+# Every Redis call is bounded (rules.md §7.4).
+REDIS_SOCKET_TIMEOUT_SECONDS = 2
+# Retries after a failed connection, e.g. a pooled connection Redis closed on restart. Kept
+# low (redis-py's own default is 10) so a request fails fast with 503 while Redis is down.
+# Timeouts are never retried: the command may already have run (apps/core/redis.py).
+REDIS_RETRY_ATTEMPTS = config("REDIS_RETRY_ATTEMPTS", default=1, cast=int)
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_CACHE_URL,
+        "OPTIONS": {
+            "socket_connect_timeout": REDIS_SOCKET_TIMEOUT_SECONDS,
+            "socket_timeout": REDIS_SOCKET_TIMEOUT_SECONDS,
+        },
+    }
+}
+
+
+# ============================================================
+# OTP (architecture.md §5.2, §8, §11; PRD FR-4). Checked at startup by OtpConfig.ready().
+# ============================================================
+
+# Two separate secrets, required in every environment: OTP_HASH_SECRET keys the HMAC that
+# verifies codes, OTP_ENCRYPTION_KEY is the Fernet key of the workers' delivery copy. The API
+# and the workers must share both. development.py derives them from SECRET_KEY when unset.
+OTP_HASH_SECRET = config("OTP_HASH_SECRET", default="")
+OTP_ENCRYPTION_KEY = config("OTP_ENCRYPTION_KEY", default="")
+
+# How long a code stays valid (FR-4.4: default 300 s, allowed 60 to 900 s).
+OTP_TTL_MIN_SECONDS = 60
+OTP_TTL_MAX_SECONDS = 900
+OTP_TTL_SECONDS = config("OTP_TTL_SECONDS", default=300, cast=int)
+# Wrong codes allowed per challenge; the last one deletes it (FR-4.6).
+OTP_MAX_ATTEMPTS = config("OTP_MAX_ATTEMPTS", default=5, cast=int)
+# Per client and recipient (FR-4.8). A cooldown of 0 turns it off.
+OTP_RESEND_COOLDOWN_SECONDS = config("OTP_RESEND_COOLDOWN_SECONDS", default=60, cast=int)
+OTP_MAX_SENDS_PER_HOUR = config("OTP_MAX_SENDS_PER_HOUR", default=5, cast=int)
+# Allowed `purpose` values (FR-4.11).
+OTP_PURPOSES = config("OTP_PURPOSES", default="login,password_reset,email_verification", cast=Csv())
+# The OTP email: a client's own template with this name wins over the system template that
+# migration email_templates 0002 seeds (FR-3.6).
+OTP_TEMPLATE_NAME = "otp_default"
+
+
+# ============================================================
 # LOGGING (interim until structlog in Phase 5; architecture.md §13, §14)
 # ============================================================
 
@@ -260,8 +321,16 @@ LOGGING = {
             "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
         },
     },
+    "filters": {
+        # Safety net: masks OTP-like and secret fields before a line is printed (phases.md 3.6).
+        "redact_secrets": {"()": "apps.core.logging.RedactSecretsFilter"},
+    },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "key_value"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "key_value",
+            "filters": ["redact_secrets"],
+        },
     },
     "loggers": {
         "apps": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},

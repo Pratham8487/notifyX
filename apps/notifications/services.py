@@ -7,7 +7,8 @@ notification and publishes it after the commit (publish()); a Celery worker then
 
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import datetime
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -21,9 +22,10 @@ from django.db.models.functions import Now
 from kombu.exceptions import OperationalError as BrokerError
 
 from apps.clients.models import APIClient
-from apps.core.exceptions import InvalidTransition, NotFound, TemplateError
+from apps.core.exceptions import InvalidTransition, NotFound, ServiceUnavailable, TemplateError
 from apps.core.validators import validate_recipient
 from apps.email_templates import services as template_services
+from apps.email_templates.models import EmailTemplate
 from apps.email_templates.rendering import render_email
 from apps.notifications import routing
 from apps.notifications.enums import TRANSITIONS, Kind, Priority, Status
@@ -40,6 +42,23 @@ TIMESTAMP_FIELDS: dict[Status, str] = {
     Status.SENT: "sent_at",
     Status.FAILED: "failed_at",
 }
+
+
+class DeliveryCancelled(Exception):
+    """Raised while preparing an email that must not go out any more (an expired OTP).
+
+    deliver() then moves the row PROCESSING -> CANCELLED with `code` as its last_error_code.
+    """
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+# deliver() hooks: values added to the stored context only in memory, and a step that runs once
+# the provider has accepted the email. The OTP service passes both (apps/otp/services.py).
+ExtraContext = Callable[[Notification], dict[str, Any]]
+AfterSend = Callable[[Notification], None]
 
 
 def create_notification(
@@ -98,6 +117,74 @@ def create_notification(
         partial(publish, notification.id, kind=notification.kind, priority=notification.priority)
     )
     return notification
+
+
+def create_otp_notification(
+    api_client: APIClient,
+    *,
+    notification_id: UUID,
+    recipient: str,
+    template: EmailTemplate,
+    context: dict[str, Any],
+    challenge_id: UUID,
+    expires_at: datetime,
+) -> Notification:
+    """Store the email that delivers an OTP challenge, then queue it on `otp` after commit.
+
+    Called by apps.otp.services.send_otp(), which has validated the recipient, test-rendered
+    `template` and created the challenge in Redis under `notification_id`. `context` holds
+    only non-secret values: the code never reaches PostgreSQL (FR-4.2); the worker adds it from
+    the encrypted delivery copy.
+
+    Side effects: one INSERT, publish() registered with transaction.on_commit (see
+    create_notification), a log line with IDs only.
+    """
+    notification = Notification.objects.create(
+        id=notification_id,
+        api_client=api_client,
+        template=template,
+        kind=Kind.OTP,
+        recipient=recipient,
+        context=context,
+        otp_challenge_id=challenge_id,
+        expires_at=expires_at,
+    )
+    logger.info(
+        "notification_created",
+        extra={
+            "notification_id": str(notification.id),
+            "client_id": str(api_client.id),
+            "kind": Kind.OTP,
+            "otp_challenge_id": str(challenge_id),
+            "template_name": template.name,
+            "template_version": template.version,
+        },
+    )
+    transaction.on_commit(
+        partial(publish, notification.id, kind=notification.kind, priority=notification.priority)
+    )
+    return notification
+
+
+def cancel(notification_id: UUID | str, *, reason: str) -> bool:
+    """Cancel a notification that no worker has started: PENDING/QUEUED -> CANCELLED.
+
+    `reason` is stored as last_error_code (short, no personal data), e.g. "otp_superseded".
+    Returns False if the row had already moved on (a worker cancels a superseded OTP itself).
+    Side effect: one conditional UPDATE.
+    """
+    cancelled = transition(
+        notification_id,
+        Status.CANCELLED,
+        allowed_from=[Status.PENDING, Status.QUEUED],
+        last_error_code=reason,
+    )
+    if cancelled:
+        logger.info(
+            "notification_cancelled",
+            extra={"notification_id": str(notification_id), "reason": reason},
+        )
+    return cancelled
 
 
 def publish(notification_id: UUID | str, *, kind: str, priority: str) -> bool:
@@ -170,19 +257,31 @@ def transition(
     return changed == 1
 
 
-def deliver(notification_id: UUID | str) -> None:
-    """Render and send one QUEUED notification, then mark it SENT or FAILED.
+def deliver(
+    notification_id: UUID | str,
+    *,
+    extra_context: ExtraContext | None = None,
+    after_send: AfterSend | None = None,
+) -> None:
+    """Render and send one QUEUED notification, then mark it SENT, FAILED or CANCELLED.
 
     The body of the Celery tasks (tasks.py). Idempotent (rules.md golden rule 6): it first
     claims the row, QUEUED -> PROCESSING with attempt_count + 1, so a duplicate task or a row
     that isn't QUEUED (already handled, or unknown) is left alone.
 
+    Optional hooks, used for OTP emails (apps/otp/services.py): `extra_context(notification)`
+    returns values merged into the stored context in memory only (the code), or raises
+    DeliveryCancelled, which ends the row CANCELLED without a send. `after_send(notification)`
+    runs once the provider has accepted the email; if it fails, that is logged and the row is
+    still SENT. Standard emails pass neither.
+
     Side effects: conditional UPDATEs on the row, never inside a transaction (rules.md §5);
-    one provider.send(), a network call for SMTP; logs with IDs, the provider and the error
-    code only. Until Phase 4 every failure is final and stored as last_error_code: a provider
-    error keeps its code, a template that no longer renders is "template_error", anything
-    else is "unhandled_error" (logged with its traceback). Phase 4 retries transient errors.
-    A failed send never raises; database errors do.
+    one provider.send(), a network call for SMTP; the hooks' own; logs with IDs, the provider
+    and the error code only. Until Phase 4 every failure is final and stored as
+    last_error_code: a provider error keeps its code, a template that no longer renders is
+    "template_error", a dependency that is down is "service_unavailable", anything else is
+    "unhandled_error" (logged with its traceback). Phase 4 retries transient errors. A failed
+    send never raises; database errors do.
     """
     claimed = transition(
         notification_id,
@@ -197,15 +296,26 @@ def deliver(notification_id: UUID | str) -> None:
     log = {"notification_id": str(notification_id), "provider": settings.EMAIL_PROVIDER}
     try:
         provider = get_provider()
-        message = _build_message(notification_id)
+        notification = Notification.objects.select_related("api_client", "template").get(
+            pk=notification_id
+        )
+        context = notification.context
+        if extra_context is not None:
+            context = {**context, **extra_context(notification)}
+        message = _build_message(notification, context)
         started = time.monotonic()
         result = provider.send(message)
         duration_ms = round((time.monotonic() - started) * 1000)
-    except (TemplateError, ProviderError) as exc:
+    except DeliveryCancelled as exc:
+        _record_result(notification_id, Status.CANCELLED, log, last_error_code=exc.code)
+        logger.info("delivery_cancelled", extra={**log, "reason": exc.code})
+    except (TemplateError, ProviderError, ServiceUnavailable) as exc:
         _record_failure(notification_id, exc.code, log)
     except Exception:  # a bug: fail the row rather than leave it PROCESSING (rules.md §7.3)
         _record_failure(notification_id, "unhandled_error", log, exc_info=True)
     else:
+        if after_send is not None:
+            _run_after_send(after_send, notification, log)
         _record_result(
             notification_id,
             Status.SENT,
@@ -216,12 +326,17 @@ def deliver(notification_id: UUID | str) -> None:
         logger.info("email_sent", extra={**log, "duration_ms": duration_ms})
 
 
-def _build_message(notification_id: UUID | str) -> EmailMessage:
+def _run_after_send(after_send: AfterSend, notification: Notification, log: dict) -> None:
+    """The email is out: a failing hook must not turn that into FAILED or leave PROCESSING."""
+    try:
+        after_send(notification)
+    except Exception:  # logged with its traceback, never swallowed silently (rules.md §7.4)
+        logger.warning("after_send_failed", extra=log, exc_info=True)
+
+
+def _build_message(notification: Notification, context: dict[str, Any]) -> EmailMessage:
     """Render the notification's pinned template version. Raises TemplateError."""
-    notification = Notification.objects.select_related("api_client", "template").get(
-        pk=notification_id
-    )
-    rendered = render_email(notification.template, notification.context)
+    rendered = render_email(notification.template, context)
     return EmailMessage(
         notification_id=str(notification.id),
         to=notification.recipient,

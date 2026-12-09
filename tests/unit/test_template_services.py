@@ -52,7 +52,8 @@ def test_create_template_requires_a_body(client_app):
 def test_create_template_checks_syntax_and_saves_nothing(client_app):
     with pytest.raises(TemplateError):
         create_template(client_app, name="welcome", subject="Hi", html_body="{% if %}")
-    assert not EmailTemplate.objects.exists()
+    # Only the client's: the system otp_default template is seeded by migration (Phase 3).
+    assert not EmailTemplate.objects.filter(api_client=client_app).exists()
 
 
 def test_create_version_adds_n_plus_1_and_leaves_old_rows_untouched(client_app):

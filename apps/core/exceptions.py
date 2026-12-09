@@ -2,11 +2,11 @@
 
     {"error": {"code": ..., "message": ..., "details": {...}, "request_id": ...}}
 
-See architecture.md §10 and rules.md §7. Errors for later phases (RateLimited, the OTP
-errors, IdempotencyConflict) are added in their phases.
+See architecture.md §10 and rules.md §7. IdempotencyConflict arrives in Phase 4.
 """
 
 import logging
+import math
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -45,6 +45,10 @@ class NotifyXError(Exception):
         self.details = details or {}
         super().__init__(self.message)
 
+    def response_headers(self) -> dict[str, str]:
+        """Extra HTTP headers for the error response (none by default)."""
+        return {}
+
 
 class NotFound(NotifyXError):
     code = "not_found"
@@ -58,6 +62,21 @@ class TemplateError(NotifyXError):
     http_status = 400
 
 
+class RateLimited(NotifyXError):
+    """A limit was reached; the client may try again after `retry_after` seconds."""
+
+    code = "rate_limited"
+    message = "Too many requests. Try again later."
+    http_status = 429
+
+    def __init__(self, message: str | None = None, *, retry_after: float):
+        self.retry_after = max(1, math.ceil(retry_after))
+        super().__init__(message, details={"retry_after": self.retry_after})
+
+    def response_headers(self) -> dict[str, str]:
+        return {"Retry-After": str(self.retry_after)}
+
+
 class ServiceUnavailable(NotifyXError):
     """A dependency (database, Redis) is down on a synchronous path."""
 
@@ -68,6 +87,33 @@ class ServiceUnavailable(NotifyXError):
 
 class InvalidTransition(NotifyXError):
     """A status change the state machine forbids. A bug indicator: logged, answered as 500."""
+
+
+class OTPError(NotifyXError):
+    """A failed verification. The messages never say whether a challenge existed (FR-4.10)."""
+
+    http_status = 400
+
+
+class OTPInvalid(OTPError):
+    code = "otp_invalid"
+    message = "The code is incorrect."
+
+    def __init__(self, *, attempts_remaining: int):
+        self.attempts_remaining = attempts_remaining
+        super().__init__(details={"attempts_remaining": attempts_remaining})
+
+
+class OTPExpired(OTPError):
+    """Expired, already used, superseded, another client's, or never existed: one answer."""
+
+    code = "otp_expired"
+    message = "The code is no longer valid. Request a new one."
+
+
+class OTPAttemptsExceeded(OTPError):
+    code = "otp_attempts_exceeded"
+    message = "Too many wrong codes. Request a new one."
 
 
 def error_envelope(code: str, message: str, details: Any, request_id: str | None) -> dict:
@@ -88,7 +134,7 @@ def exception_handler(exc: Exception, context: dict) -> Response:
 
     if isinstance(exc, NotifyXError):
         status, code, message, details = exc.http_status, exc.code, exc.message, exc.details
-        headers = {}
+        headers = exc.response_headers()
     elif isinstance(exc, DjangoValidationError):
         # Services validate with Django's ValidationError (framework-independent).
         status, code, message, headers = 400, "validation_error", "Invalid input.", {}

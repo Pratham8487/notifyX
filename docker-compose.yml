@@ -22,6 +22,10 @@ x-worker: &worker
     # too). Phase 6 moves the whole stack to the postgres service.
     POSTGRES_HOST: host.docker.internal
     CELERY_BROKER_URL: redis://redis:6379/0
+    # The OTP worker reads the encrypted delivery copies here (Phase 3). The OTP keys come
+    # from .env, so the workers and the API share them.
+    REDIS_CACHE_URL: redis://redis:6379/1
+    REDIS_OTP_URL: redis://redis:6379/2
     # Development email goes to Mailpit. For the Phase 2 isolation check, run the
     # workers with the fake provider instead (load_tests/README.md):
     #   WORKER_EMAIL_PROVIDER=fake FAKE_PROVIDER_LATENCY_MS=500 docker compose up -d ...

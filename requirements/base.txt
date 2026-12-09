@@ -5,10 +5,12 @@ asgiref==3.13.0
 attrs==26.1.0
 billiard==4.3.2
 celery==5.7.0
+cffi==2.1.1
 click==8.5.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.4.1
+cryptography==51.0.1
 Django==6.0.1
 django-filter==26.2
 djangorestframework==3.18.3
@@ -22,6 +24,7 @@ MarkupSafe==3.0.4
 packaging==26.3
 prompt_toolkit==3.0.53
 psycopg[binary]==3.3.9
+pycparser==3.12
 python-dateutil==2.9.0.post0
 python-decouple==3.8
 PyYAML==6.0.3
