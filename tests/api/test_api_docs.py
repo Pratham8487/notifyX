@@ -76,8 +76,13 @@ def test_every_operation_requires_the_api_key(schema):
 def test_create_notification_shows_its_input_and_the_202_answer(schema):
     path = "/api/v1/notifications/"
     assert request_fields(schema, path, "post") == {"recipient", "template", "context", "priority"}
-    assert set(schema["paths"][path]["post"]["responses"]) == {"202"}
+    operation = schema["paths"][path]["post"]
+    # 200 and 409 belong to the optional Idempotency-Key header (PRD FR-2.3).
+    assert set(operation["responses"]) == {"200", "202", "409"}
     assert response_fields(schema, path, "post", "202") == {"id", "status", "kind", "created_at"}
+    assert response_fields(schema, path, "post", "200") == {"id", "status", "kind", "created_at"}
+    header = next(p for p in operation["parameters"] if p["name"] == "Idempotency-Key")
+    assert (header["in"], header.get("required", False)) == ("header", False)
 
 
 def test_templates_show_their_input_and_the_201_answer(schema):

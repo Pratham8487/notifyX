@@ -29,7 +29,9 @@ def get_provider() -> EmailProvider:
     name = settings.EMAIL_PROVIDER
     if name not in PROVIDERS:
         if name == "ses":
-            raise ImproperlyConfigured("EMAIL_PROVIDER 'ses' arrives in Phase 4 (task 4.5).")
+            raise ImproperlyConfigured(
+                "EMAIL_PROVIDER 'ses' is not built: Amazon SES is deferred (phases.md task 4.5)."
+            )
         raise ImproperlyConfigured(
             f"EMAIL_PROVIDER must be one of {', '.join(sorted(PROVIDERS))}; got {name!r}."
         )

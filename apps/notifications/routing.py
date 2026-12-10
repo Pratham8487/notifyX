@@ -18,6 +18,8 @@ MAINTENANCE_QUEUE = "maintenance"
 
 SEND_EMAIL_TASK = "notifications.send_email"
 SEND_OTP_EMAIL_TASK = "notifications.send_otp_email"
+RECOVER_STALE_TASK = "notifications.recover_stale_processing"
+PRUNE_OUTBOX_TASK = "notifications.prune_outbox"
 
 # Each queue has its own direct exchange, and its routing key is its name, so a message
 # routed to one queue can never reach another.
@@ -26,10 +28,12 @@ TASK_QUEUES = tuple(
     for name in (OTP_QUEUE, BULK_QUEUE, MAINTENANCE_QUEUE)
 )
 
-# Routing is by task name (CELERY_TASK_ROUTES). Maintenance tasks are added in Phase 4.
+# Routing is by task name (CELERY_TASK_ROUTES).
 TASK_ROUTES = {
     SEND_OTP_EMAIL_TASK: {"queue": OTP_QUEUE},
     SEND_EMAIL_TASK: {"queue": BULK_QUEUE},
+    RECOVER_STALE_TASK: {"queue": MAINTENANCE_QUEUE},
+    PRUNE_OUTBOX_TASK: {"queue": MAINTENANCE_QUEUE},
 }
 
 # The task that sends each notification kind (enums.Kind values).

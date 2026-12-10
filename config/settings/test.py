@@ -50,6 +50,11 @@ CELERY_TASK_ALWAYS_EAGER = False
 
 EMAIL_PROVIDER = "fake"
 FAKE_PROVIDER_LATENCY_MS = 0
+# No injected faults and in-memory send records, whatever the developer's .env says.
+FAKE_PROVIDER_TRANSIENT_RATE = 0.0
+FAKE_PROVIDER_PERMANENT_RATE = 0.0
+FAKE_PROVIDER_MODE = ""
+FAKE_PROVIDER_RECORD_IN_REDIS = False
 
 # Fixed, credential-free values, so SMTP tests never pick up a real account from .env.
 DEFAULT_FROM_EMAIL = "no-reply@notifyx.test"
@@ -65,6 +70,17 @@ os.environ["AWS_ACCESS_KEY_ID"] = "testing"
 os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"  # noqa: S105 - dummy, test-only value
 os.environ["AWS_SESSION_TOKEN"] = "testing"  # noqa: S105 - dummy, test-only value
 os.environ["AWS_DEFAULT_REGION"] = "ap-south-1"
+
+
+# ============================================================
+# RELIABILITY: the documented defaults, never the developer's .env values
+# ============================================================
+
+EMAIL_MAX_RETRIES = 5
+OTP_MAX_RETRIES = 3
+RETRY_BACKOFF_MAX_SECONDS = 600
+STALE_QUEUED_SECONDS = 900
+OUTBOX_BATCH_SIZE = 100
 
 
 # ============================================================

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Last updated** | 2026-12-09 |
+| **Last updated** | 2026-12-10 |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) |
 
 The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) §4. Phases are built **in order**. The overview's advice applies: understand how a notification is created, stored and tracked *before* adding Redis and Celery.
@@ -14,7 +14,7 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 | [1](#phase-1--core-notification-service) | Core notification service | 1 | ✅ Done (2026-12-04) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | ✅ Done (2026-12-08) |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | ✅ Done (2026-12-09) |
-| [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | ⬜ Not started |
+| [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | 🟨 In progress (2026-12-10: everything built and accepted except task 4.5, Amazon SES, deferred by the user: Gmail SMTP is the provider) |
 | [5](#phase-5--monitoring-and-tracking) | Monitoring and tracking | 5 | ⬜ Not started |
 | [6](#phase-6--production-readiness) | Production readiness | 6 | ⬜ Not started |
 
@@ -160,6 +160,8 @@ Asynchronous design, Celery routing, and OTP isolation with a dedicated worker p
 > - The worker dies or hits the 30 s hard time limit during a send: the row stays `PROCESSING`, and the redelivered task skips it. Phase 4 (4.2) adds the lease and `recover_stale_processing`.
 >
 > Each log line names its notification (`notification_id=...`, interim key=value format until structlog in Phase 5), and `GET /api/v1/notifications/?status=QUEUED` (or `PROCESSING`) with `created_before` lists such rows.
+>
+> **Closed in Phase 4 (2026-12-10):** the outbox and its relay, the retry of database errors, and the lease with `recover_stale_processing`.
 
 ---
 
@@ -234,44 +236,55 @@ Applied security engineering: secure randomness, keyed hashing, encryption, atom
 ### Tasks
 
 **4.1 Transactional outbox**
-- [ ] `OutboxEvent` model with a partial index on unpublished events.
-- [ ] Write the notification and its event in one transaction; the `on_commit` fast path claims its own event with `SKIP LOCKED`.
-- [ ] `run_outbox_relay` management command: batch claim with `FOR UPDATE SKIP LOCKED`, publish, mark, backoff on failure, graceful shutdown on SIGTERM.
-- [ ] Compose service `outbox-relay`.
+- [x] `OutboxEvent` model with a partial index on unpublished events (migration `notifications 0003`).
+- [x] Write the notification and its event in one transaction; the `on_commit` fast path claims its own event with `SKIP LOCKED` (`outbox.dispatch()`; it never raises, and pauses 5 s after a broker error).
+- [x] `run_outbox_relay` management command: batch claim with `FOR UPDATE SKIP LOCKED`, publish, mark, backoff on failure, graceful shutdown on SIGTERM. The claim is a 30 s reservation made in a short transaction, so no publish runs inside a transaction (rules golden rule 7).
+- [x] Compose service `outbox-relay`.
 
 **4.2 Idempotent processing**
 - [x] Worker claims the row via `transition(QUEUED → PROCESSING)`; zero rows updated means no-op. (Done in Phase 1, task 1.7: `services.deliver()`.)
-- [ ] `PROCESSING` lease: reclaim only if `processing_started_at` is older than the lease (60 s).
-- [ ] `NotificationAttempt` row per attempt with outcome, error code and duration.
-- [ ] API `Idempotency-Key`: unique per client + request fingerprint; replay → `200` with the original; different body → `409`.
+- [x] `PROCESSING` lease: reclaim only if `processing_started_at` is older than the lease (60 s, `PROCESSING_LEASE_SECONDS`).
+- [x] `NotificationAttempt` row per attempt with outcome, error code and duration (written at the claim, closed with the result).
+- [x] API `Idempotency-Key`: unique per client + request fingerprint; replay → `200` with the original; different body → `409`. Only on `POST /api/v1/notifications/`, not on OTP send (user decision 2026-12-10).
 
 **4.3 Retries and failure handling**
-- [ ] `retry.py`: `calculate_retry_delay(kind, retry_number)`, exponential backoff with full jitter and per-kind caps (architecture §5.3).
-- [ ] Error classification table (rules §7.3) implemented in the task wrapper.
-- [ ] OTP retries never exceed the OTP's expiry.
+- [x] `retry.py`: `calculate_retry_delay(kind, retry_number)`, exponential backoff with full jitter and per-kind caps (architecture §5.3).
+- [x] Error classification table (rules §7.3): `services.deliver()` classifies and records, the task wrapper (`tasks._send`) turns the result into `self.retry(countdown=…)`. If the broker refuses the retry message, an outbox event with the same wait replaces it.
+- [x] OTP retries never exceed the OTP's expiry.
 
 **4.4 Dead-letter store**
-- [ ] `DeadLetter` model; created on retries exhausted or unhandled exception.
-- [ ] Admin list with filters; `replay_dead_letters` command (`--id`, `--reason`, `--since`, `--dry-run`) and admin action. OTP notifications are never replayed.
+- [x] `DeadLetter` model; created on retries exhausted or unhandled exception.
+- [x] Admin list with filters; `replay_dead_letters` command (`--id`, `--reason`, `--since`, `--dry-run`) and admin action. OTP notifications are never replayed.
 
 **4.5 Amazon SES provider**
+> **Deferred by the user (2026-12-10):** NotifyX sends through Gmail SMTP (`SMTPProvider`). An `SESProvider` was written and checked with botocore's Stubber on 2026-12-10, then removed the same day at the user's request, together with boto3. No AWS resource was ever touched. `EMAIL_PROVIDER=ses` raises `ImproperlyConfigured`.
+
 - [ ] `SESProvider` using boto3 `sesv2.send_email`: configuration set, `notification_id` email tag, timeouts, botocore retries disabled.
 - [ ] Map SES/botocore errors to transient vs permanent.
 - [ ] Verify sender identity and one test recipient in the SES sandbox; one manual end-to-end send (ask before touching AWS).
 
 **4.6 Maintenance and fault injection**
-- [ ] Beat tasks on `maintenance`: `recover_stale_processing` (every minute), `prune_outbox` (daily, published > 7 days). The image runs as a non-root user that can't write to `/app`, so point beat's schedule file at a writable path (`--schedule /tmp/celerybeat-schedule`).
-- [ ] `FakeProvider` fault injection: `transient_rate`, `permanent_rate`, `mode="timeout"`, `mode="accept_then_timeout"`. Sends are recorded per notification in memory, or in Redis (`fake:sends`) when workers run in separate containers, for duplicate counting. (Latency exists since Phase 2: `FAKE_PROVIDER_LATENCY_MS`.)
+- [x] Beat tasks on `maintenance`: `recover_stale_processing` (every minute), `prune_outbox` (daily, published > 7 days). The image runs as a non-root user that can't write to `/app`, so point beat's schedule file at a writable path (`--schedule /tmp/celerybeat-schedule`). Compose service `beat`. The recovery task also republishes a `QUEUED` row whose task was lost (`STALE_QUEUED_SECONDS`, 900 s).
+- [x] `FakeProvider` fault injection: `transient_rate`, `permanent_rate`, `mode="timeout"`, `mode="accept_then_timeout"`. Sends are recorded per notification in memory, or in Redis (`fake:sends`) when workers run in separate containers, for duplicate counting. (Latency exists since Phase 2: `FAKE_PROVIDER_LATENCY_MS`.)
 
 ### Acceptance criteria
 
+All seven were run on 2026-12-10 on the local Docker stack (workers, relay and beat on the fake provider, 8 bulk worker processes, native PostgreSQL) with `load_tests/reliability_check.py`, and again as temporary tests (69 passed, then deleted; rules.md golden rule 8). These are checks, not benchmarks.
+
 1. **Redis outage:** stop Redis for 60 s during a 1,000-notification run → after restart, all 1,000 reach `SENT`; none lost.
+   *Evidence:* ✅ run `be8bd67f`: Redis stopped 12:32:21 to 12:33:24 while 1,000 emails were being created (80 s). 1,000 `SENT`, 0 duplicates, 0 lost. 999 were sent within about 2 minutes of the restart; 1 task that reached Redis in the second it stopped was lost by the broker and republished by the recovery task 15 minutes later (`STALE_QUEUED_SECONDS` 900). 8 sends that were running when Redis went down were retried (2 attempts).
 2. **Worker crash:** kill `worker-bulk` mid-run → all notifications reach a terminal state; duplicates counted and reported.
+   *Evidence:* ✅ run `708400f3` (`docker kill` during the run, restart after 6 s; `STALE_QUEUED_SECONDS=60`, `RETRY_BACKOFF_MAX_SECONDS=30` for this run): 1,000 `SENT` 112 s after the start. 6 attempts were left without an outcome (the killed sends) and taken over after the lease. Duplicates counted: 0 (the fake provider had not accepted the 6 killed sends).
 3. **Transient failures:** with 20% transient rate → ≥ 99% `SENT`, the rest in `DeadLetter`, none stuck in `QUEUED`/`PROCESSING`.
+   *Evidence:* ✅ run `10e973e2` (`FAKE_PROVIDER_TRANSIENT_RATE=0.2`, default retry timing): 1,000 `SENT` (100%) in 192 s, 0 dead letters, 0 stuck. 1,216 attempts: 822 emails needed 1, 148 needed 2, 22 needed 3, 8 needed 4.
 4. A permanent error is attempted exactly once and ends `FAILED`.
+   *Evidence:* ✅ run `0b778340` (`FAKE_PROVIDER_PERMANENT_RATE=1`): 100 `FAILED`, 1 attempt each, 0 dead letters, 0 sends; no further attempt in the next 70 s.
 5. Replaying a dead letter delivers it, and `replay_count` increments.
+   *Evidence:* ✅ run `868e4566` (`FAKE_PROVIDER_MODE=timeout`): 20 `FAILED` after 6 attempts each, 20 dead letters `RETRIES_EXHAUSTED`. With healthy workers, `manage.py replay_dead_letters --reason RETRIES_EXHAUSTED --since …` (after a `--dry-run`) replayed 20: all 20 `SENT`, each dead letter's `replay_count` 1, 1 send each.
 6. The same `Idempotency-Key` twice creates one notification.
+   *Evidence:* ✅ `reliability_check.py idempotency` through the real API view: first POST `202`, second `200` with the same ID, same key with another body `409 idempotency_conflict`; 1 notification, 1 send. Temporary test: 6 racing requests with one key created 1 notification.
 7. **Accepted-then-timeout:** the duplicate it causes is detected, counted and documented as a known at-least-once limitation.
+   *Evidence:* ✅ run `b28a4992` (`FAKE_PROVIDER_MODE=accept_then_timeout`): 200 `SENT` with 2 attempts each; the fake provider accepted 400 sends, so 200 notifications were sent twice, counted by the report. Documented as the at-least-once limit in `services.py`, `providers/fake.py`, architecture §5.3 and §9 (decision D4).
 
 ### Out of scope
 

@@ -115,7 +115,7 @@ flowchart TD
 
 ### 5.1 Standard notification (receipt, newsletter, password reset)
 
-The target flow. Phase 2 builds it without the outbox event, the relay and the attempt row (Phase 4) and without throttling and the `Idempotency-Key` (Phases 3 and 4).
+The flow as built: Phase 2 added the queue, Phase 3 the throttling, Phase 4 the outbox event, the relay, the attempt row and the `Idempotency-Key`.
 
 ```mermaid
 sequenceDiagram
@@ -231,7 +231,13 @@ flowchart TD
 | OTP | 3 | `1 s × 2^n` with full jitter | 10 s | Never retry past the OTP's expiry |
 | Standard | 5 | `30 s × 2^n` with full jitter | 600 s | — |
 
+`n` is the retry number, `0` for the first retry, so the longest waits are 30, 60, 120, 240 and 480 s for a standard email and 1, 2 and 4 s for an OTP. "Full jitter" means the wait is a random time between 0 and that ceiling. Retries are counted per run: a replayed dead letter gets a full set again.
+
 The cap (600 s) must stay well below the Redis broker `visibility_timeout` (3600 s); otherwise the broker redelivers a message still waiting on its countdown, causing duplicates. Settings validation enforces this at startup.
+
+**How a retry travels.** `deliver()` records the attempt, moves the row `PROCESSING → QUEUED` and returns the wait; the task then calls `self.retry(countdown=…)`. If the broker refuses that retry message (Redis down), the task writes an outbox event that becomes due after the same wait, and the relay publishes it later.
+
+**Recovery (`recover_stale_processing`, every minute).** A `PROCESSING` row older than the 60 s lease lost its worker: it goes back to `QUEUED` with a new outbox event, or to `FAILED` plus a dead letter once its attempts are used up. A `QUEUED` row older than `STALE_QUEUED_SECONDS` (900 s) with no recent outbox event lost its task (a killed worker or a broker crash takes prefetched tasks with it; Redis hands them out again only after the visibility timeout): it gets a new outbox event. A task that shows up twice is a no-op, because the worker's claim is a conditional `UPDATE`.
 
 ### 5.4 Provider webhooks (delivery tracking)
 
@@ -352,25 +358,27 @@ Constraint: unique `(api_client, name, version)` with `nulls_distinct=False`. Ro
 | `status` | enum (§6) | Indexed with `api_client` |
 | `otp_challenge_id` | UUID, nullable | OTP only (added in Phase 3) |
 | `expires_at` | timestamptz, nullable | OTP only (added in Phase 3) |
-| `idempotency_key` / `request_fingerprint` | varchar(255) / char(64), nullable | Unique `(api_client, idempotency_key)` when not null (added in Phase 4) |
+| `idempotency_key` / `request_fingerprint` | varchar(255) / char(64), nullable | Unique `(api_client, idempotency_key)` when not null (added in Phase 4). The fingerprint is the SHA-256 of the validated request body; both are set together or not at all (check constraint) |
 | `provider_message_id` | varchar(255), nullable | Unique when not null |
 | `attempt_count` | int | — |
 | `last_error_code` | varchar(100), blank (`""` when unset, not NULL) | Sanitized; no PII. The API returns `null` when empty |
 | `queued_at`, `processing_started_at`, `sent_at`, `delivered_at`, `failed_at` | timestamptz, nullable | Latency metrics; set with DB clock by `services.transition()`. `delivered_at` is added in Phase 5 |
 
-Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)`, `(api_client, kind, created_at DESC)` and `(api_client, recipient, created_at DESC)` (one per list filter), plus `(status, processing_started_at)` for stale-lease recovery. The `api_client` foreign key has no index of its own, because every composite index starts with it. Check constraints keep `status`, `kind` and `priority` within their enums.
+Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)`, `(api_client, kind, created_at DESC)` and `(api_client, recipient, created_at DESC)` (one per list filter), plus `(status, processing_started_at)` and `(status, queued_at)` for the recovery task. The `api_client` foreign key has no index of its own, because every composite index starts with it. Check constraints keep `status`, `kind` and `priority` within their enums.
 
 ### `NotificationAttempt`
 
 | Field | Type | Notes |
 |---|---|---|
 | `notification` | FK | — |
-| `attempt_number` | int | Unique with `notification` |
+| `attempt_number` | int | Unique with `notification`; the notification's `attempt_count` at the claim |
 | `provider` | varchar(20) | `ses`, `smtp`, `fake`, `console` |
-| `outcome` | enum `SUCCESS` \| `TRANSIENT_ERROR` \| `PERMANENT_ERROR` \| `UNHANDLED_ERROR` | — |
+| `outcome` | enum `SUCCESS` \| `TRANSIENT_ERROR` \| `PERMANENT_ERROR` \| `UNHANDLED_ERROR` \| `CANCELLED`, or empty | Empty while the send runs, and for good if its worker died (then `error_code` is `lease_expired`). `CANCELLED`: an OTP that expired or was superseded, nothing sent |
 | `provider_message_id` | varchar, nullable | — |
-| `error_code` / `error_message` | varchar / text, nullable | Sanitized |
-| `started_at` / `finished_at` / `duration_ms` | — | — |
+| `error_code` / `error_message` | varchar / text, blank | Sanitized: a short code and a fixed message; for an unexpected exception only its class name |
+| `started_at` / `finished_at` / `duration_ms` | — | `duration_ms` is the provider call only |
+
+The row is inserted in the claim's transaction and closed with the result, so an attempt whose worker died stays visible: that is how a possible duplicate send is traced.
 
 ### `OutboxEvent`
 
@@ -381,9 +389,11 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 | `aggregate_id` | UUID | Notification ID |
 | `task_name` / `queue` / `priority` | varchar / varchar / int | Where to publish |
 | `payload` | JSONB | **IDs only** |
-| `available_at` | timestamptz | Backoff when publishing fails |
+| `available_at` | timestamptz | Not before this time: a retry's wait, the backoff after a failed publish, or a publisher's 30 s reservation |
 | `published_at` | timestamptz, nullable | Partial index `WHERE published_at IS NULL` |
-| `publish_attempts` / `last_error` | int / text | — |
+| `publish_attempts` / `last_error` | int / text | `last_error` is an exception class name |
+
+Indexes: partial on `id` `WHERE published_at IS NULL` (the relay's query), partial on `published_at` `WHERE published_at IS NOT NULL` (pruning), and `aggregate_id`.
 
 ### `ProviderEvent` — `apps/providers`
 
@@ -405,8 +415,8 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 |---|---|---|
 | `notification` | OneToOne | — |
 | `reason` | enum `RETRIES_EXHAUSTED` \| `UNHANDLED_EXCEPTION` | — |
-| `last_error` | text | Sanitized summary |
-| `replay_count` / `last_replayed_at` | int / timestamptz | — |
+| `last_error` | text | Sanitized summary: error code and fixed message |
+| `replay_count` / `last_replayed_at` | int / timestamptz | The row stays after a replay, as history |
 
 ## 8. Redis design
 
@@ -415,7 +425,7 @@ Indexes: `(api_client, created_at DESC)`, `(api_client, status, created_at DESC)
 | DB | Use | Notes |
 |---|---|---|
 | 0 | Celery broker | Kombu-managed keys |
-| 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | Per-client API rate-limit counters (`throttle:{scope}:{client_id}:{window}`, fixed window, D18) |
+| 1 | Django cache (`django.core.cache.backends.redis.RedisCache`) | Per-client API rate-limit counters (`throttle:{scope}:{client_id}:{window}`, fixed window, D18). Checks only: the fake provider's send counter `fake:sends` |
 | 2 | OTP store | Keys below |
 
 **Required server settings:** `maxmemory-policy noeviction` (evicting broker messages or OTP keys is data loss) and `appendonly yes` with `appendfsync everysec`.
@@ -459,11 +469,13 @@ Routing is by **task name** in `CELERY_TASK_ROUTES`, defined once in `apps/notif
 
 **Outbox relay loop.** Poll every `OUTBOX_POLL_INTERVAL_SECONDS` (default 1 s) when idle, or immediately again after a full batch:
 
-1. `SELECT … FROM outbox_event WHERE published_at IS NULL AND available_at <= now() ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`.
-2. For each event, transition `PENDING → QUEUED` (a no-op if the fast path already did), then `app.send_task(task_name, args=[aggregate_id], queue=queue, priority=priority)`.
-3. On success, set `published_at`. On failure, increment `publish_attempts`, set `available_at` with backoff, and log.
+1. Reserve, in one short transaction: `SELECT … FROM outbox_event WHERE published_at IS NULL AND available_at <= now() ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`, then move `available_at` 30 s ahead and count the attempt. The transaction ends before any network call (rules §5).
+2. For each event, transition `PENDING → QUEUED` (a no-op if the fast path already did), then `app.send_task(task_name, args=[aggregate_id], queue=queue, priority=priority)`. An event whose notification is neither `PENDING` nor `QUEUED` any more (sent, cancelled) is marked published without a task.
+3. On success, set `published_at`. On the first broker error, set that event's `available_at` with backoff (2, 4, 8 … 30 s), give the rest of the batch back, log, and let the loop wait 1, 2, 4 … 30 s before the next round.
 
-The API's `on_commit` fast path claims its own event with the same `SKIP LOCKED` query, so the fast path and the relay never publish the same event concurrently. A crash *after* publishing but *before* marking can still publish twice; worker idempotency absorbs that.
+The API's `on_commit` fast path reserves its own event the same way, so the fast path and the relay never publish the same event concurrently. After a broker error the API process skips the fast path for 5 s, so requests don't each wait for a dead broker. A crash *after* publishing but *before* marking publishes the event again once its reservation ends; worker idempotency absorbs that.
+
+**Beat** (`celery -A config beat`, one instance) sends `notifications.recover_stale_processing` every 60 s (dropped if it waited more than 55 s) and `notifications.prune_outbox` daily at 03:30, which deletes events published more than 7 days ago.
 
 ## 10. API design
 
@@ -633,8 +645,8 @@ notifyX/                                   # repository root
 │   │   ├── models.py                      # Notification, NotificationAttempt, OutboxEvent, DeadLetter
 │   │   ├── enums.py                       # Status, Kind, Priority, transition table
 │   │   ├── routing.py                     # queue names, task routes, priority mapping
-│   │   ├── services.py                    # create_notification, publish, transition, deliver, replay
-│   │   ├── outbox.py                      # enqueue_event, publish_event, relay loop
+│   │   ├── services.py                    # create/accept_notification, transition, deliver, recover_stale, replay_dead_letter
+│   │   ├── outbox.py                      # enqueue_event, dispatch (fast path), relay_batch, prune
 │   │   ├── tasks.py                       # send_email, send_otp_email, maintenance tasks
 │   │   ├── retry.py                       # calculate_retry_delay(kind, retry_number)
 │   │   ├── serializers.py · views.py · urls.py · filters.py · admin.py
@@ -663,6 +675,7 @@ notifyX/                                   # repository root
 ├── load_tests/
 │   ├── locustfile.py                      # Phase 6 load scenarios 0, A–D
 │   ├── isolation_check.py                 # Phase 2 isolation check (1,000 bulk + 10 OTP)
+│   ├── reliability_check.py               # Phase 4 reliability checks (outage, crash, faults)
 │   └── README.md
 ├── docker/
 │   ├── entrypoint.sh
@@ -712,22 +725,26 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
 | `REDIS_RETRY_ATTEMPTS` | `1` | Retries after a failed Redis connection (`apps/core/redis.py`); timeouts are never retried. Kept low so a request fails fast with `503` (Phase 3) |
 | `THROTTLE_RATE_NOTIFICATIONS`, `THROTTLE_RATE_TEMPLATES`, `THROTTLE_RATE_OTP_SEND`, `THROTTLE_RATE_OTP_VERIFY` | `6000/min`, `300/min`, `600/min`, `1200/min` | Per-client API rate limits by endpoint group, `<count>/<s\|min\|hour\|day>` (Phase 3) |
-| `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `ses` \| `fake`; production accepts only `smtp` or `ses` (`ses` arrives in Phase 4) |
+| `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `fake`; `ses` is deferred (phases.md task 4.5, user decision 2026-12-10) and raises `ImproperlyConfigured`; production accepts only `smtp` or `ses` |
 | `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025`, —, —, `False` | One system-wide SMTP account; Mailpit in dev |
 | `SMTP_TIMEOUT_SECONDS` | `10` | Per socket wait (connect, each reply); rules §7.4 |
-| `AWS_REGION`, `SES_CONFIGURATION_SET` | `ap-south-1`, — | SES (credentials via the AWS chain) |
+| `AWS_REGION`, `SES_CONFIGURATION_SET` | `ap-south-1`, — | SES (credentials via the AWS chain). Not read by any code while SES is deferred |
 | `SNS_ALLOWED_TOPIC_ARNS` | — | Webhook topic allowlist (CSV) |
 | `OTP_HASH_SECRET` | derived in development | HMAC key, at least 32 characters. Required in production; development derives it from `SECRET_KEY` when empty (D17) |
 | `OTP_ENCRYPTION_KEY` | derived in development | Fernet key, different from `OTP_HASH_SECRET`. Required in production; development derives it from `SECRET_KEY` when empty (D17) |
 | `OTP_TTL_SECONDS`, `OTP_MAX_ATTEMPTS` | `300`, `5` | OTP policy |
 | `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_SENDS_PER_HOUR` | `60`, `5` | OTP rate limits |
 | `OTP_PURPOSES` | `login,password_reset,email_verification` | Allowed `purpose` values (FR-4.11) |
-| `EMAIL_MAX_RETRIES`, `OTP_MAX_RETRIES`, `RETRY_BACKOFF_MAX_SECONDS` | `5`, `3`, `600` | Retry policy |
+| `EMAIL_MAX_RETRIES`, `OTP_MAX_RETRIES`, `RETRY_BACKOFF_MAX_SECONDS` | `5`, `3`, `600` | Retry policy (§5.3); the cap must stay below the broker's visibility timeout |
+| `STALE_QUEUED_SECONDS` | `900` | A `QUEUED` row no worker picked up for this long gets its task published again; must exceed `RETRY_BACKOFF_MAX_SECONDS` |
 | `OUTBOX_POLL_INTERVAL_SECONDS`, `OUTBOX_BATCH_SIZE` | `1`, `100` | Relay |
 | `WORKER_OTP_CONCURRENCY`, `WORKER_BULK_CONCURRENCY` | `4`, `8` | Processes per worker container; read by `docker-compose.yml`, not Django |
 | `WORKER_EMAIL_PROVIDER` | `smtp` | Provider of the worker containers (`fake` for the isolation check); read by `docker-compose.yml` |
-| `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection |
+| `WORKER_SMTP_HOST`, `WORKER_SMTP_PORT`, `WORKER_SMTP_USE_TLS`, `WORKER_SMTP_USER`, `WORKER_SMTP_PASSWORD` | `mailpit`, `1025`, `False`, —, — | SMTP account of the worker containers (they send every email); set them for a real account such as Gmail; read by `docker-compose.yml` |
+| `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection: time per send, and the share (0 to 1) of sends failing with a transient or permanent error |
+| `FAKE_PROVIDER_MODE` | — | `timeout` (every send times out) or `accept_then_timeout` (a notification's first send is accepted, then reported as a timeout, so the retry sends it twice) |
+| `FAKE_PROVIDER_RECORD_IN_REDIS` | `False` | Count the fake provider's sends in Redis db 1 (hash `fake:sends`) instead of in memory; always on in the compose workers |
 | `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | Level of NotifyX's own loggers (since Phase 2); `LOG_FORMAT` (`json` in production) arrives with structlog in Phase 5 |
 | `PROMETHEUS_MULTIPROC_DIR` | `/tmp/prometheus` | Multi-process metrics |
 
@@ -773,10 +790,14 @@ gunicorn and Celery prefork both run multiple processes, so `prometheus_client` 
 | D10 | SHA-256-hashed, prefix-indexed API keys | Keys are high-entropy, so a slow hash adds nothing | Plaintext keys; DRF `TokenAuthentication` (user-bound) |
 | D11 | App label `email_templates` instead of the overview's `templates` | Avoids confusion with Django's `templates/` directories and template loaders | `apps/templates/` |
 | D12 | SES `notification_id` message tag for webhook correlation | Correlates events even if the worker crashed before saving the message ID | Message ID only |
-| D13 | Retry and DLQ ownership in Celery; botocore retries disabled (`max_attempts=1`) | One visible retry layer; attempt counts stay accurate | Stacked botocore + Celery retries |
+| D13 | Retry and DLQ ownership in Celery; botocore retries disabled (`total_max_attempts=1`: one attempt in total) | One visible retry layer; attempt counts stay accurate | Stacked botocore + Celery retries |
 | D14 | Celery over Django 6's built-in `django.tasks` | `django.tasks` ships no production worker backend; Celery provides routing, retries and beat | `django.tasks` |
 | D15 | Withdrawn on 2026-12-08 (user decision): no permanent test suite | — | — |
 | D16 | API timestamps in IST (`+05:30`, always with the offset), pinned by `apps.core.serializers.APIModelSerializer` (user decision, 2026-11-26) | The project and its users are in India; the offset keeps every value unambiguous | UTC with `Z` |
 | D17 | Development derives `OTP_HASH_SECRET` and `OTP_ENCRYPTION_KEY` from `SECRET_KEY` (HMAC-SHA256, a separate label each) when `.env` leaves them empty; production has no fallback and refuses to start (`OtpConfig.ready()`) (user decision, 2026-12-09) | A fresh checkout works, and the API and the Docker workers (same `.env`) always share the keys | Required keys in every environment |
 | D18 | Per-client rate limits are a DRF throttle (`apps.clients.throttles.ClientRateThrottle`, one scope per endpoint group) counting a fixed window with redis-py (`INCR` + `EXPIRE NX`, one atomic round trip) in Redis db 1; if that Redis is down, requests are allowed and a WARNING is logged (user decision, 2026-12-09) | O(1) memory and atomic under parallel requests; a rate limiter must not take the API down (OTP endpoints answer 503 anyway). Trade-off: up to twice the rate across a window boundary | DRF's `ScopedRateThrottle` on Django's cache (a list of every request time, read then written) |
 | D19 | System templates (e.g. `otp_default`) are usable by every client through `resolve()`, and a client's own template of the same name wins; `GET /api/v1/templates/` keeps listing only the client's own templates (user decision, 2026-12-09) | FR-3.6 without changing the existing template API's output | Listing system templates in the template API |
+| D20 | Outbox publishers reserve events instead of holding a row lock while publishing: `FOR UPDATE SKIP LOCKED` in a short transaction that moves `available_at` 30 s ahead, then publish, then mark (user decision, 2026-12-10) | No network call inside a transaction (rules golden rule 7), and the fast path and the relay still never publish the same event at once. Trade-off: a publisher that dies between publishing and marking causes one more publish after 30 s, a no-op for the worker | Publishing while the row lock is held |
+| D21 | `recover_stale_processing` also republishes lost tasks: a `QUEUED` row older than `STALE_QUEUED_SECONDS` (900 s) with no outbox event in that time gets a new one (user decision, 2026-12-10) | A broker crash or a killed worker loses tasks that Redis hands out again only after the 1 hour visibility timeout (seen in the Phase 4 Redis-outage run). Trade-off: under a backlog deeper than 15 minutes, one extra no-op task per waiting email per 15 minutes | Waiting for the broker's visibility timeout |
+| D22 | `NotificationAttempt.outcome` also has `CANCELLED` and may be empty (user decision, 2026-12-10) | The row is written at the claim: an OTP cancelled after it needs an outcome, and an attempt whose worker died must stay visible as "unknown" | Writing the attempt only after the send |
+| D23 | The recovery task dead-letters a send whose worker keeps dying, once its attempts are used up (`RETRIES_EXHAUSTED`, error `lease_expired`) (user decision, 2026-12-10) | A message that kills its worker must not loop for ever | Requeueing without a limit |

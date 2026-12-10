@@ -1,17 +1,21 @@
 # Local development services.
-#   Workers (Phase 2):     docker compose up -d --build worker-otp worker-bulk
+#   Background stack:      docker compose up -d --build worker-otp worker-bulk outbox-relay beat
 #   Databases only:        docker compose up -d postgres redis
 #   Mailpit inbox:         http://localhost:8025
-# Values come from .env in this folder. Phase 6 adds the api, beat, outbox relay
-# and monitoring services.
+# Values come from .env in this folder. Phase 6 adds the api and monitoring services.
+#
+# The four background services run the same image: rebuild all of them after a code change.
+#   worker-otp, worker-bulk   send the emails (Celery)
+#   outbox-relay              publishes tasks the API could not publish itself (Phase 4)
+#   beat                      schedules the maintenance tasks; exactly one instance (Phase 4)
 #
 # PostgreSQL is published on POSTGRES_PORT (default 5432). A native PostgreSQL
 # service on the same port must be stopped first, or the container won't start.
 
 name: notifyx
 
-# Shared by both Celery workers (architecture.md §4, §9). They run the same image
-# and code; only their queues, concurrency and prefetch differ.
+# Shared by the Celery workers, the outbox relay and beat (architecture.md §4, §9). They
+# run the same image and code; only their command differs.
 x-worker: &worker
   build: .
   image: notifyx-app:dev
@@ -31,12 +35,24 @@ x-worker: &worker
     #   WORKER_EMAIL_PROVIDER=fake FAKE_PROVIDER_LATENCY_MS=500 docker compose up -d ...
     EMAIL_PROVIDER: ${WORKER_EMAIL_PROVIDER:-smtp}
     FAKE_PROVIDER_LATENCY_MS: ${FAKE_PROVIDER_LATENCY_MS:-100}
-    SMTP_HOST: mailpit
-    SMTP_PORT: "1025"
-    SMTP_USE_TLS: "False"
-    # Mailpit takes no login: never send a real account's credentials from .env to it.
-    SMTP_USER: ""
-    SMTP_PASSWORD: ""
+    # Fault injection for the reliability checks (load_tests/README.md); fake provider only.
+    # In the containers the fake provider counts its sends in Redis, so duplicates can be
+    # counted across both workers.
+    FAKE_PROVIDER_TRANSIENT_RATE: ${FAKE_PROVIDER_TRANSIENT_RATE:-0}
+    FAKE_PROVIDER_PERMANENT_RATE: ${FAKE_PROVIDER_PERMANENT_RATE:-0}
+    FAKE_PROVIDER_MODE: ${FAKE_PROVIDER_MODE:-}
+    FAKE_PROVIDER_RECORD_IN_REDIS: "True"
+    # Retry and recovery timing, overridable for a reliability check.
+    RETRY_BACKOFF_MAX_SECONDS: ${RETRY_BACKOFF_MAX_SECONDS:-600}
+    STALE_QUEUED_SECONDS: ${STALE_QUEUED_SECONDS:-900}
+    # The workers' SMTP account: Mailpit unless .env sets WORKER_SMTP_* (for example
+    # Gmail: smtp.gmail.com, 587, TLS True, an App Password). These never fall back to
+    # SMTP_USER / SMTP_PASSWORD, so a real account's login is never sent to Mailpit.
+    SMTP_HOST: ${WORKER_SMTP_HOST:-mailpit}
+    SMTP_PORT: ${WORKER_SMTP_PORT:-1025}
+    SMTP_USE_TLS: ${WORKER_SMTP_USE_TLS:-False}
+    SMTP_USER: ${WORKER_SMTP_USER:-}
+    SMTP_PASSWORD: ${WORKER_SMTP_PASSWORD:-}
   extra_hosts:
     - "host.docker.internal:host-gateway"
   # On stop, Celery finishes the running tasks first. Docker's default 10 s would kill a
@@ -66,7 +82,7 @@ services:
       - --concurrency=${WORKER_OTP_CONCURRENCY:-4}
       - --loglevel=INFO
 
-  # Every other email, plus maintenance tasks (Phase 4).
+  # Every other email, plus the maintenance tasks beat schedules.
   worker-bulk:
     <<: *worker
     command:
@@ -80,6 +96,26 @@ services:
       - bulk@%h
       - --prefetch-multiplier=4
       - --concurrency=${WORKER_BULK_CONCURRENCY:-8}
+      - --loglevel=INFO
+
+  # Publishes outbox events that are still unpublished: the broker was down when the API
+  # tried, a retry is due, or a stuck notification was recovered. Stops after its current
+  # batch on SIGTERM.
+  outbox-relay:
+    <<: *worker
+    command: ["python", "manage.py", "run_outbox_relay"]
+
+  # Sends the maintenance tasks on schedule (settings.CELERY_BEAT_SCHEDULE). Run exactly one.
+  # The image's user can't write to /app, so the schedule file lives in /tmp.
+  beat:
+    <<: *worker
+    command:
+      - celery
+      - -A
+      - config
+      - beat
+      - --schedule
+      - /tmp/celerybeat-schedule
       - --loglevel=INFO
 
   postgres:

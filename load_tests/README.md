@@ -23,3 +23,41 @@ docker compose up -d worker-otp worker-bulk      # back to Mailpit
 
 It uses the development database (client `isolation-check`, 1,010 rows per run) and refuses
 to run when `DEBUG` is off.
+
+## Phase 4 reliability checks
+
+`reliability_check.py` creates a batch of standard emails, waits until each has a final
+status, and reports statuses, attempts, dead letters and how often the fake provider accepted
+each email (duplicates). The fault is injected from outside while it runs. Checks, not
+benchmarks: note the numbers, don't claim them.
+
+The four background services must run on the fake provider. Every `docker compose up` of one
+check needs the same variables, or the containers are recreated with other values.
+
+```bash
+export WORKER_EMAIL_PROVIDER=fake FAKE_PROVIDER_LATENCY_MS=100
+docker compose up -d --build worker-otp worker-bulk outbox-relay beat
+python load_tests/reliability_check.py run --count 1000      # prints the run ID and a report
+python load_tests/reliability_check.py report --run <run id> # the same report again, later
+```
+
+| Criterion (phases.md, Phase 4) | Extra worker variables | While `run` is going |
+|---|---|---|
+| 1. Redis outage | none; `run --rate 20` so creating spans the outage | `docker compose stop redis`, 60 s later `docker compose start redis` |
+| 2. Worker crash | `STALE_QUEUED_SECONDS=60 RETRY_BACKOFF_MAX_SECONDS=30` (else lost tasks wait 15 minutes) | `docker kill notifyx-worker-bulk-1`, then `docker compose up -d worker-bulk` |
+| 3. Transient failures | `FAKE_PROVIDER_TRANSIENT_RATE=0.2`; `run --expect final --timeout 1700` | nothing |
+| 4. Permanent error | `FAKE_PROVIDER_PERMANENT_RATE=1`; `run --expect all-failed` | nothing |
+| 5. Dead-letter replay | `FAKE_PROVIDER_MODE=timeout RETRY_BACKOFF_MAX_SECONDS=2`; `run --expect all-failed` | afterwards, with healthy workers: `python manage.py replay_dead_letters --reason RETRIES_EXHAUSTED --since <start time>`, then `report` |
+| 6. Idempotency-Key | none | `python load_tests/reliability_check.py idempotency` instead of `run` |
+| 7. Accepted, then timeout | `FAKE_PROVIDER_MODE=accept_then_timeout RETRY_BACKOFF_MAX_SECONDS=5` | nothing; the report counts the duplicates |
+
+Afterwards, in a new shell (without those variables), put the services back on the `.env`
+provider:
+
+```bash
+docker compose up -d worker-otp worker-bulk outbox-relay beat
+```
+
+`run` sends one email first and stops unless a worker handled it with the fake provider, so
+a batch can't reach a real provider by mistake. It uses the development database (client
+`reliability-check`) and refuses to run when `DEBUG` is off.

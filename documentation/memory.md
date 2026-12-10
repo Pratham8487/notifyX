@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
-| **Last updated** | 2026-12-09 |
-| **Last repository scan** | 2026-12-09 16:21 IST (start of the "items 45 to 47 answered" request: no manual file changes) |
+| **Last updated** | 2026-12-10 |
+| **Last repository scan** | 2026-12-10 about 16:25 IST (start of the "SES ka code hata do" request: no manual file changes) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -16,17 +16,17 @@
 
 | Item | State |
 |---|---|
-| Stage | Implementation; **Phase 1 complete (2026-12-04)**; **Phase 2 complete (2026-12-08)**; **Phase 3 complete (2026-12-09)** |
-| Active phase | Phase 3 ✅ done 2026-12-09: tasks 3.1 to 3.6 and acceptance criteria 1 to 6 (evidence in [phases.md](phases.md#phase-3--secure-otp-service)); its three design choices were confirmed by the user and written into architecture.md as D17 to D19. Next: Phase 4, reliability and fault tolerance, not started (needs the user's go-ahead) |
-| Phase progress | Phases 1, 2 and 3 ✅ Done; phases 4–6 ⬜ Not started ([phases.md](phases.md#progress)) |
-| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `publish()`, `deliver()`, the Celery tasks and `/api/v1/notifications/` (POST stores and queues, answers 202 with the status at that moment, normally `QUEUED`, and never calls the provider; GET list with filters; GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider` (with `FAKE_PROVIDER_LATENCY_MS`), `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. **Phase 2:** `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`); `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities, `check_matches_enums()`); `apps/notifications/retry.py` (retry cap check); both checks run in `NotificationsConfig.ready()`; `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`); `docker/redis/redis.conf`. **Workers run in Docker:** `worker-otp` (queue `otp`, concurrency 4, prefetch 1) and `worker-bulk` (`bulk,maintenance`, concurrency 8, prefetch multiplier 4), image `notifyx-app:dev` from `Dockerfile`, stop grace 40 s. `load_tests/isolation_check.py` for the 2.5 check. **Logging (interim):** `apps.*` loggers print the event plus its fields as key=value (`apps/core/logging.py`, `LOGGING` in base.py, `LOG_LEVEL`), in the API and the workers; structlog replaces it in Phase 5 **Phase 3:** `apps/otp` (startapp; `conf.py` startup check, `store.py` Redis keyspace and two Lua scripts, `services.py` send/deliver/verify, serializers, views, urls) behind `POST /api/v1/otp/send/` (202) and `POST /api/v1/otp/verify/` (200); `apps/core/crypto.py` (HMAC, Fernet, recipient hash), `apps/core/redis.py` (one client per Redis db, 2 s timeouts, 1 retry on connection errors), `apps/clients/throttles.py` (per-client fixed-window rate limits on every endpoint, Redis db 1); `Notification.otp_challenge_id` and `expires_at`; `deliver()` hooks (`extra_context`, `after_send`, `DeliveryCancelled`); system template `otp_default`; `RedactSecretsFilter` on the console log handler |
-| Tests | **Test files are temporary** (rules.md golden rule 8, 2026-12-08): run, deleted and reported within the request that made them. The Phase 1 suite in `tests/` stays (item 33, user decision): 608 tests, all passing on 2026-12-09 (2 assertions updated for Phase 3: the API docs list the 2 OTP endpoints; the template 'saves nothing' check is scoped to the client, because migration email_templates 0002 seeds a system template). Phase 3 had 59 temporary tests: all passed, then deleted. Run the suite with `python -m pytest` (`pytest.exe` is blocked by Smart App Control); it needs Redis |
+| Stage | Implementation; **Phase 1 complete (2026-12-04)**; **Phase 2 complete (2026-12-08)**; **Phase 3 complete (2026-12-09)**; **Phase 4 built and accepted 2026-12-10, except task 4.5 (Amazon SES), deferred by the user** |
+| Active phase | Phase 4 🟨: tasks 4.1 to 4.6 built on 2026-12-10 and acceptance criteria 1 to 7 demonstrated (evidence in [phases.md](phases.md#phase-4--reliability-and-fault-tolerance)). Open: task 4.5 (Amazon SES), deferred by the user on 2026-12-10: Gmail SMTP is the provider, and the SES code written that day was removed again at the user's request. Its four implementation choices were confirmed by the user and written into architecture.md as D20 to D23. Next: Phase 5, monitoring and tracking, not started (needs the user's go-ahead) |
+| Phase progress | Phases 1, 2 and 3 ✅ Done; Phase 4 🟨 (all but task 4.5, SES, deferred); phases 5 and 6 ⬜ Not started ([phases.md](phases.md#progress)) |
+| Code | `config/` + `apps/` layout. `apps/core` provides the shared base. `apps/clients` has the `APIClient` model, API-key authentication (the DRF default, with `IsAuthenticated`), the `create_api_client` command and the admin. `apps/email_templates` has versioned `EmailTemplate` rows, sandboxed rendering and `/api/v1/templates/`. `apps/notifications` has the `Notification` model, the state machine (`enums.py`, `services.transition()`), `create_notification()`, `publish()`, `deliver()`, the Celery tasks and `/api/v1/notifications/` (POST stores and queues, answers 202 with the status at that moment, normally `QUEUED`, and never calls the provider; GET list with filters; GET detail). `apps/providers` has the provider protocol and errors, `FakeProvider` (with `FAKE_PROVIDER_LATENCY_MS`), `ConsoleProvider`, `SMTPProvider` (Django mail) and `registry.get_provider()`. API docs: `/api/schema/` (OpenAPI 3) and `/api/docs/` (Swagger UI), open without a key. **Phase 2:** `config/celery.py` (Celery app `notifyx`, every `CELERY_*` setting, exposed as `config.celery_app`); `apps/notifications/routing.py` (queues `otp`/`bulk`/`maintenance`, routes by task name, broker priorities, `check_matches_enums()`); `apps/notifications/retry.py` (retry cap check); both checks run in `NotificationsConfig.ready()`; `apps/notifications/tasks.py` (`send_email`, `send_otp_email`, both call `deliver()`); `docker/redis/redis.conf`. **Workers run in Docker:** `worker-otp` (queue `otp`, concurrency 4, prefetch 1) and `worker-bulk` (`bulk,maintenance`, concurrency 8, prefetch multiplier 4), image `notifyx-app:dev` from `Dockerfile`, stop grace 40 s. `load_tests/isolation_check.py` for the 2.5 check. **Logging (interim):** `apps.*` loggers print the event plus its fields as key=value (`apps/core/logging.py`, `LOGGING` in base.py, `LOG_LEVEL`), in the API and the workers; structlog replaces it in Phase 5 **Phase 3:** `apps/otp` (startapp; `conf.py` startup check, `store.py` Redis keyspace and two Lua scripts, `services.py` send/deliver/verify, serializers, views, urls) behind `POST /api/v1/otp/send/` (202) and `POST /api/v1/otp/verify/` (200); `apps/core/crypto.py` (HMAC, Fernet, recipient hash), `apps/core/redis.py` (one client per Redis db, 2 s timeouts, 1 retry on connection errors), `apps/clients/throttles.py` (per-client fixed-window rate limits on every endpoint, Redis db 1); `Notification.otp_challenge_id` and `expires_at`; `deliver()` hooks (`extra_context`, `after_send`, `DeliveryCancelled`); system template `otp_default`; `RedactSecretsFilter` on the console log handler **Phase 4:** `apps/notifications/outbox.py` (`enqueue_event`, `dispatch` fast path, `relay_batch`, `prune`); models `OutboxEvent`, `NotificationAttempt`, `DeadLetter` and `Notification.idempotency_key`/`request_fingerprint` (migration 0003); `services.accept_notification()` (Idempotency-Key), `deliver()` now returns a `Delivery` and records attempts, retries transient errors, dead-letters exhausted retries and bugs, and takes over a `PROCESSING` row past the 60 s lease; `recover_stale()`, `replay_dead_letter()`; `retry.py` (`calculate_retry_delay`, `check_settings`); tasks `recover_stale_processing` and `prune_outbox` on `maintenance` via `CELERY_BEAT_SCHEDULE`; commands `run_outbox_relay` and `replay_dead_letters`; admins for the three new models (dead-letter replay action); (`apps/providers/ses.py` and boto3 were added and removed again on 2026-12-10; `EMAIL_PROVIDER=ses` raises `ImproperlyConfigured`); `FakeProvider` fault injection and Redis send counter; `IdempotencyConflict` (409); compose services `outbox-relay` and `beat`; `load_tests/reliability_check.py`. `services.publish()` is gone (the outbox replaced it) |
+| Tests | **Test files are temporary** (rules.md golden rule 8, 2026-12-08): run, deleted and reported within the request that made them. The Phase 1 suite in `tests/` stays (item 33, user decision): 608 tests, all passing on 2026-12-10 after Phase 4 (4 kept tests updated: a transient error now goes back to `QUEUED`; the API docs list the `Idempotency-Key` header and the 200/409 answers). Phase 4 had 69 temporary tests: all passed, then deleted. Run the suite with `python -m pytest` (`pytest.exe` is blocked by Smart App Control); it needs Redis |
 | CI | Not set up (Phase 6) |
-| Waiting on the user | **The user commits Phase 3 themselves** (the assistant runs no git). A go-ahead for Phase 4. Item 41 (local ports, not answered). Item 39 (per-task DB reconnect; before the Phase 6 benchmarks). Item 29 (not blocking) |
+| Waiting on the user | **The user commits Phase 3 and Phase 4 themselves** (the assistant runs no git). Whether Phase 4 counts as done without SES (task 4.5 deferred), and what Phase 5's delivery tracking becomes without SES webhooks. A go-ahead for Phase 5. Item 41 (local ports, not answered). Item 39 (per-task DB reconnect; before the Phase 6 benchmarks). Item 29 (not blocking) |
 
 ## 2. Repository snapshot
 
-Kept up to date with each request; last checked against the real tree on 2026-12-09 after Phase 3 (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.coverage`).
+Kept up to date with each request; last checked against the real tree on 2026-12-10 after Phase 4 (excluding `.git/`, `.venv/`, `__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.coverage`).
 
 ```text
 notifyX/                              # repository root (contains .git)
@@ -34,7 +34,7 @@ notifyX/                              # repository root (contains .git)
 ├── .gitignore                        # + .ruff_cache/, .pytest_cache/, .coverage, htmlcov/
 ├── .pre-commit-config.yaml           # pre-commit-hooks v6.0.0 + ruff-pre-commit v0.17.6
 ├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
-├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS; Phase 3: workers get REDIS_CACHE_URL and REDIS_OTP_URL on the redis service
+├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS; Phase 3: workers get REDIS_CACHE_URL and REDIS_OTP_URL on the redis service; 2026-12-10: worker SMTP values from WORKER_SMTP_* (default Mailpit); Phase 4: services outbox-relay (manage.py run_outbox_relay) and beat (schedule file in /tmp) on the same anchor; FAKE_PROVIDER_TRANSIENT_RATE/PERMANENT_RATE/MODE, FAKE_PROVIDER_RECORD_IN_REDIS=True, RETRY_BACKOFF_MAX_SECONDS and STALE_QUEUED_SECONDS passed to the containers
 ├── docker/redis/redis.conf           # task 2.1: maxmemory-policy noeviction, appendonly yes, appendfsync everysec, dir /data
 ├── Dockerfile                        # task 2.4: python:3.14-slim (3.14.10), requirements/production.txt, non-root user notifyx; dev worker image notifyx-app:dev
 ├── .dockerignore                     # task 2.4: .env, .git, .venv, caches, documentation/, tests/, load_tests/ stay out of the image
@@ -49,7 +49,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── phases.md
 │   └── memory.md                     # this file
 ├── requirements/
-│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra); + cryptography 51.0.1, cffi 2.1.1, pycparser 3.12 (Phase 3, user-approved)
+│   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra); + cryptography 51.0.1, cffi 2.1.1, pycparser 3.12 (Phase 3, user-approved). boto3 and its four packages were added and removed again on 2026-12-10
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
 │   └── production.txt                # -r base (gunicorn in Phase 6)
 ├── config/
@@ -104,7 +104,7 @@ notifyX/                              # repository root (contains .git)
 │   │   └── migrations/__init__.py
 │   ├── providers/                    # task 1.7 (startapp); name apps.providers, label providers; no models yet
 │   │   ├── base.py                   # EmailMessage (repr hides PII), SendResult, EmailProvider protocol, ProviderError → Transient/Permanent (.code)
-│   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; waits FAKE_PROVIDER_LATENCY_MS per send (2.5); failure injection in Phase 4
+│   │   ├── fake.py                   # FakeProvider: records per notification, messages_for/sends_for/reset; waits FAKE_PROVIDER_LATENCY_MS per send (2.5); Phase 4: transient/permanent rates, modes timeout and accept_then_timeout, send counter in Redis db 1 (fake:sends)
 │   │   ├── console.py                # ConsoleProvider: writes the MIME email to stdout (not logging)
 │   │   ├── smtp.py                   # SMTPProvider (EmailMultiAlternatives + get_connection), build_email, new_message_id, classify_smtp_error
 │   │   ├── registry.py               # get_provider(): one instance per name; unknown or ses → ImproperlyConfigured
@@ -114,14 +114,16 @@ notifyX/                              # repository root (contains .git)
 │       ├── apps.py                   # ready() runs retry.check_retry_cap() (task 2.1) and routing.check_matches_enums() (Phase 2 recheck)
 │       ├── enums.py                  # Status (8), Kind, Priority; TRANSITIONS table; can_transition()
 │       ├── routing.py                # task 2.2: queue/task names, TASK_QUEUES (own direct exchange each), TASK_ROUTES, TASK_FOR_KIND, PRIORITY_STEPS [0,3,6], BROKER_PRIORITY; check_matches_enums(); imports only kombu and django.core.exceptions at the top
-│       ├── retry.py                  # task 2.1: check_retry_cap() (calculate_retry_delay in Phase 4)
+│       ├── retry.py                  # Phase 4: max_retries, retry_ceiling, calculate_retry_delay (full jitter), check_settings() (run in ready())
+│       ├── outbox.py                 # Phase 4: enqueue_event, dispatch (fast path, never raises, 5 s pause after a broker error), relay_batch, prune; 30 s reservation instead of holding a row lock while publishing
+│       ├── management/commands/      # Phase 4: run_outbox_relay.py (--once; SIGTERM finishes the batch), replay_dead_letters.py (--id, --reason, --since, --dry-run)
 │       ├── models.py                 # Notification (Phase 1 columns; 5 indexes; status/kind/priority checks; PROTECT FKs); Phase 3: otp_challenge_id, expires_at (nullable) + check notification_otp_fields_only_for_otp
 │       ├── services.py               # create_notification() (+ on_commit publish), publish(), transition(), deliver(); send_now() removed in 2.3; Phase 3: create_otp_notification(), cancel(reason), DeliveryCancelled, deliver(extra_context=, after_send=)
 │       ├── tasks.py                  # task 2.3: send_email (bulk) → services.deliver(); send_otp_email (otp) → apps.otp.services.deliver_otp() (Phase 3)
 │       ├── serializers.py            # create input (32 KB / no-NUL context), 202 shape, detail/list shape (no context)
 │       ├── filters.py                # status, kind, recipient, created_after (>=), created_before (<); naive time = IST (changed 2026-11-26)
 │       ├── views.py (NotificationViewSet; POST stores and queues, answers QUEUED) · urls.py (SimpleRouter, empty prefix) · admin.py (view-only) · throttle_scope notifications
-│       └── migrations/0001_create_notification.py · 0002_add_otp_fields.py
+│       └── migrations/0001_create_notification.py · 0002_add_otp_fields.py · 0003_add_reliability_models.py (OutboxEvent, NotificationAttempt, DeadLetter, idempotency columns, notif_status_queued_idx)
 ├── tests/
 │   ├── __init__.py
 │   ├── conftest.py                   # layer markers, e2e skip, autouse Redis guard, api_client, client fixtures, order_receipt_template, fake_provider, notification_payload
@@ -134,6 +136,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── reliability/ · e2e/           # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6; how to run the isolation check
+├── load_tests/reliability_check.py   # Phase 4: run / report / idempotency; counts statuses, attempts, dead letters and duplicate fake sends; refuses unless DEBUG and unless a worker answered with the fake provider
 ├── load_tests/isolation_check.py     # task 2.5: 1,000 bulk + 10 OTP-kind emails on the dev stack, prints OTP queue wait and the bulk backlog; DEBUG only; Phase 3: the OTPs are real (send_otp), not rows written directly
 └── .env                              # created by the user from .env.example (gitignored; never read)
 ```
@@ -244,6 +247,11 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 | 2026-12-08 | **Queue dashboard deferred** (item 38): the user wants one, but only after every phase is done ("baad mei sochenge"). No Flower or other dashboard until then | this file §4 item 38 |
 | 2026-12-08 | **Task 2.4 decisions** (item 36 answered "a"). A development `Dockerfile` now (python:3.14-slim, `requirements/production.txt`, non-root, no gunicorn), to become the Phase 6 multi-stage image; `.dockerignore` keeps `.env` and tests out. The workers use the host's PostgreSQL through `host.docker.internal` (the development database, shared with the native API), Redis and Mailpit by service name; `env_file: .env` with Docker overrides. Concurrency from `WORKER_OTP_CONCURRENCY`/`WORKER_BULK_CONCURRENCY` (4/8, compose-only, in `.env.example` and architecture §13). `restart: unless-stopped`. Flower (optional) not added: item 38 | Dockerfile, .dockerignore, docker-compose.yml |
 | 2026-12-08 | **`packaging==26.3` moved from development.txt to base.txt.** kombu's `redis` extra requires it (exact pin) and its Redis transport imports it; the production install lacked it, so the first worker containers crashed with `ModuleNotFoundError: packaging`. Locally it came with pre-commit. Same package and version, no new dependency (like PyYAML in 1.8) | requirements/ |
+| 2026-12-10 | **SES removed, Gmail SMTP is the provider** (user: "SES ka code hata do"). The user had meant "no SES" when choosing Gmail; the assistant had read "Abhi Gmail, SES baad mei" plus the approval of items 50 and 56 as "write the code now, use it later". Removed: `apps/providers/ses.py`, the registry entry, the `AWS_REGION`/`SES_*` settings, the `.env.example` block, and the pins boto3, botocore, jmespath, s3transfer, urllib3 (also uninstalled from `.venv`). `EMAIL_PROVIDER=ses` raises `ImproperlyConfigured` again. Task 4.5 is unticked and marked deferred. prd.md and architecture.md still describe SES as the planned production provider (not edited: ask-first) | apps/providers/, config/settings/, requirements/base.txt, phases.md 4.5 |
+| 2026-12-10 | **Phase 4 implementation choices confirmed** (items 58 to 61, user: "Haan, confirm"): outbox reservation instead of a held lock (D20), republishing lost tasks after `STALE_QUEUED_SECONDS` (D21), attempt outcome `CANCELLED` and the empty outcome (D22), dead-lettering a send whose worker keeps dying (D23) | architecture.md §15 |
+| 2026-12-10 | **Phase 4 go-ahead** (user: "Ab phase 4 ke baaki proposals approve karke start karo"; items 49 to 56 approved as proposed). boto3 1.44.22 (+ botocore, jmespath, s3transfer, urllib3) added; three new tables and the idempotency columns; `Idempotency-Key` only on `POST /notifications/` (same body 200, other body 409, at most 255 visible ASCII characters, fingerprint = SHA-256 of the validated body); retry policy as architecture §5.3 (`n` starts at 0); OTP delivery gets retries, attempt rows and an outbox event, nothing else changes; the fake provider counts sends in Redis db 1; order 4.1, 4.2, 4.3, 4.4, 4.6, 4.5; `SESProvider` built without touching AWS | phases.md Phase 4, architecture.md §5.1, §5.3, §7, §8, §9, §13 |
+| 2026-12-10 | **Phase 4 implementation details.** Retries are counted per run from the database (`attempt_count`, or the attempts since the last replay), not from Celery's counter, so tasks use `max_retries=None`. Celery's `retry()` raises `Reject` when the broker refuses the retry message: the task then writes an outbox event with the same delay. Attempt rows are inserted in the claim's transaction with an empty outcome and closed with the result; an abandoned one gets `error_code` `lease_expired`. Transient: `TransientProviderError`, `ServiceUnavailable`, redis connection and timeout errors, `OperationalError`, `SoftTimeLimitExceeded`, `TimeoutError`. Permanent: other `ProviderError`s and `TemplateError`. Anything else: `unhandled_error` plus a dead letter, with only the exception class name stored. A database outage inside the task is retried by the task wrapper itself. botocore uses `total_max_attempts: 1` (the docs said `max_attempts: 1`, which would allow one retry; rules §7.4 and D13 wording fixed) | apps/notifications/, apps/providers/ses.py, rules.md §7.4 |
+| 2026-12-10 | **Gmail now, SES later** (user: "Abhi Gmail, SES baad mei", item 57). The worker containers' SMTP account is overridable: `SMTP_HOST`/`PORT`/`USE_TLS`/`USER`/`PASSWORD` come from `WORKER_SMTP_*` with Mailpit defaults (`mailpit`, `1025`, `False`, empty login). They never fall back to `SMTP_USER`/`SMTP_PASSWORD`, so a real login in `.env` is never sent to Mailpit. The user puts the Gmail address and App Password into `.env` themselves, then recreates the workers. SES (task 4.5) stays in Phase 4, last | docker-compose.yml, .env.example, architecture.md §13 |
 | 2026-12-09 | **Phase 3 choices confirmed** (items 45 to 47): 45 "haan": development derives the OTP keys from `SECRET_KEY` when `.env` has none, production requires them (D17). 46 "haan": per-client rate limits are a redis-py fixed-window DRF throttle that allows requests if Redis db 1 is down (D18). 47 "abhi nahi, taaki purana output same rahe": system templates stay out of `GET /api/v1/templates/` (D19). Phase 3 closed | architecture.md §8, §12.1, §13, §15; rules.md §3.1; phases.md |
 | 2026-12-09 | **Phase 3 go-ahead** (user: "Go", all four ask-first items yes): `cryptography` 51.0.1 added (+ cffi 2.1.1, pycparser 3.12); OTP design D6 confirmed (HMAC hash + Fernet delivery copy, IDs-only tasks; open item 4); `apps/otp` created with `manage.py startapp`; own Redis client retry setting (`REDIS_RETRY_ATTEMPTS`, default 1, connection errors only). Also asked: no other API may break, check the code before and after, professional optimized code | phases.md Phase 3, this file §6 |
 | 2026-12-08 | **Task 2.3 decisions** (user: "Go with your proposals", items 32 and 35). `publish()` writes `PENDING → QUEUED` first, then sends the task, so a fast worker never finds the row `PENDING`; on a broker error it logs WARNING `notification_publish_failed` (IDs and the error class only) and leaves the row `QUEUED` without a task (Phase 2 known gap, closed by the Phase 4 outbox). `CELERY_TASK_PUBLISH_RETRY = False`: measured 4.2 s to fail against a dead port on Windows (`localhost` tries ::1 and 127.0.0.1 at 2 s each). The task carries the ID only; queue from `routing.TASK_FOR_KIND[kind]`; priority only for STANDARD. `create_notification()` registers publish with `transaction.on_commit` (plain values only). Kept Phase 1 tests updated to the async flow; the `send_now` tests removed. architecture.md §5.1, §6, §9 and §10 example updated | apps/notifications/, config/settings/base.py, architecture.md |
@@ -343,6 +351,29 @@ Architecture decisions D1–D15 are in [architecture.md §15](architecture.md#15
 27. **SMTPProvider internals:** build it on Django's mail classes (`EmailMultiAlternatives` + `get_connection(host=..., port=..., username=..., password=..., use_tls=..., timeout=...)`, as in the user's other project) instead of raw `smtplib`. The Transient/Permanent mapping sits on top; the exceptions are the same `smtplib` ones. Proposed (changes the earlier stdlib plan).
 28. **Whose SMTP account sends the mail.** (a) One SMTP account for the whole system, in `.env` (`SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USE_TLS=True`, `SMTP_USER`, `SMTP_PASSWORD`, `DEFAULT_FROM_EMAIL`): already covered by the 1.7 plan, only the names differ from Django's `EMAIL_*`. (b) Each API client stores its own SMTP host/user/password in the database ("bring your own SMTP"): a PRD/architecture change, security-sensitive (passwords encrypted at rest, never returned or logged), no delivery/bounce webhooks for SMTP clients (Phase 5 is SES-based), Gmail needs an App Password and rewrites `From` to the account. Proposed: (a) now; (b) only as a separate, later feature if wanted.
 
+**Raised 2026-12-10 before Phase 4 (ask-first list, rules §2.3). All approved as proposed the same day ("Ab phase 4 ke baaki proposals approve karke start karo") and built; item 50's manual SES send stays open:**
+
+49. **Dependency: boto3** (task 4.5). pip dry run in `.venv` (Python 3.14.5) on 2026-12-10 would install boto3 1.44.22, botocore 1.44.22, jmespath 1.1.0, s3transfer 0.19.3 and urllib3 2.8.0 (python-dateutil and six are already there). Pins would go into `requirements/base.txt`. Django is not involved; Python 3.14 support is known only from pip resolving it, not from an import check.
+50. **AWS (task 4.5).** Verifying a sender and one recipient in the SES sandbox and one real send need the user's AWS account and credentials (AWS chain, never in the repo). Proposed: build `SESProvider` and its error mapping without touching AWS; the user does the console steps; the one manual send happens only after a separate yes. If there is no AWS account yet, that one checkbox stays open.
+51. **Migrations.** New tables `OutboxEvent`, `NotificationAttempt`, `DeadLetter` (in `apps/notifications`, as architecture §7). `Notification` (already has committed migrations) gets `idempotency_key`, `request_fingerprint` and a unique `(api_client, idempotency_key)` constraint when not null.
+52. **API contract: `Idempotency-Key`** (FR-2.3). Proposed: only on `POST /api/v1/notifications/`, not on OTP send (a repeated OTP send must issue a fresh code); optional header, at most 255 characters; same key and same body answers `200` with the original notification; same key and a different body answers `409 idempotency_conflict`; the fingerprint is a SHA-256 of the validated body; keys never expire (they live on the row).
+53. **Retry policy and worker claim.** Build architecture §5.3 as written: OTP 3 retries, `1 s x 2^n` full jitter, cap 10 s, never past expiry; standard 5 retries, `30 s x 2^n`, cap 600 s; unexpected errors go to `FAILED` plus a dead letter with no retry. `enums.TRANSITIONS` already holds every Phase 4 transition (checked 2026-12-10), so the state machine table does not change; `deliver()`'s claim grows to also take a `PROCESSING` row older than the 60 s lease.
+54. **Security-sensitive code: the OTP delivery path.** `deliver_otp()` gets retries (never past `expires_at`), attempt rows and an outbox event for the OTP notification; OTP dead letters are never replayed. No change to hashing, encryption or verification.
+55. **Fake provider send records in Redis** (task 4.6, `fake:sends`). The docs name the key but not the database. Proposed: Redis db 1 (cache), development and load tests only.
+56. **Order and old items.** Proposed order: 4.1, 4.2, 4.3, 4.4, 4.6, then 4.5 (SES last, because it waits on AWS). Item 43 (exceptions in the `on_commit` callback) gets fixed inside 4.1. Items 39 and 41 stay open and do not block Phase 4. New compose services `outbox-relay` and `beat` are local Docker, allowed without asking.
+
+57. **Answered 2026-12-10: "Abhi Gmail, SES baad mei".** Gmail now, SES later: task 4.5 stays in Phase 4, done last (items 49 and 50 stay open). The worker SMTP values were made overridable the same day (`WORKER_SMTP_*`, see §3). Original item: **Gmail SMTP for real sends** (user, 2026-12-10: "gmail ka smtp password use karunga chalega na?"). `SMTPProvider` supports it (item 28, `.env.example` lines 63 to 65; needs a Google App Password). Gap found: the compose workers hardcode `SMTP_HOST: mailpit`, port 1025, no TLS and empty `SMTP_USER`/`SMTP_PASSWORD` (docker-compose.yml lines 34 to 39), and since Phase 2 only the workers send, so Gmail values in `.env` have no effect today. Proposed: make those five worker values overridable (`WORKER_SMTP_*`, default Mailpit). Open: whether Gmail replaces SES (then task 4.5 and items 49 and 50 are dropped or deferred, and Phase 5 webhooks, which are SES-based, need a rethink) or is only for development. Not yet answered.
+
+63. **SES in the planning docs (raised 2026-12-10 after the removal).** prd.md (FR-6.6 "Amazon SES in production", Phase 5 webhooks) and architecture.md (§2, §5.4, D12, D13, §12.1 `ses.py`, §13 `AWS_REGION`) still plan SES. With Gmail SMTP there are no delivery or bounce events, so Phase 5's `DELIVERED`/`BOUNCED` tracking has no source. To decide before Phase 5: keep SES as a later option, or rewrite those parts for SMTP only. Also: whether Phase 4 is marked done with 4.5 deferred. Not yet answered.
+
+**Raised 2026-12-10 while building Phase 4. Items 58 to 61 confirmed by the user the same day ("Haan, confirm") and written into architecture.md as D20 to D23:**
+
+58. **Outbox publishers reserve instead of holding a lock.** architecture §9 read as: select `FOR UPDATE SKIP LOCKED`, publish, mark. Built as: the same select in a short transaction that moves `available_at` 30 s ahead, then publish outside any transaction, then mark. Reason: rules golden rule 7 (no network call inside a transaction). Cost: if a publisher dies between publishing and marking, the event is published again after 30 s (a no-op for the worker).
+59. **Recovery of lost tasks (`STALE_QUEUED_SECONDS`, default 900 s, new setting).** phases.md 4.6 lists only stale `PROCESSING` rows. Acceptance run 1 showed the other case: a task published in the second Redis stopped was lost by the broker, and a killed worker takes its prefetched tasks with it (Redis hands them out again only after the 1 hour visibility timeout). `recover_stale_processing` therefore also gives a `QUEUED` row older than the setting, with no outbox event in that time, a new outbox event. Under a backlog deeper than 15 minutes this publishes one extra no-op task per waiting email per 15 minutes.
+60. **Attempt outcome `CANCELLED` and the empty outcome.** architecture §7 listed four outcomes. Added `CANCELLED` (an OTP that expired or was superseded after the claim) and the empty value (send running, or worker died).
+61. **A send whose worker keeps dying is dead-lettered** by the recovery task once its attempts are used up (reason `RETRIES_EXHAUSTED`, error `lease_expired`), so a message that kills its worker can't loop for ever. Not in the docs before.
+62. **Notes from Phase 4 (no action needed now).** The four background containers now run on the user's Gmail SMTP account: any notification created on the dev stack is really emailed (the reliability script refuses unless the workers answer with the fake provider). `fake:sends` in Redis db 1 holds the counters of the acceptance runs (about 2,400 fields; delete with `FakeProvider().reset()` if wanted). The dev database has the client `reliability-check` and about 3,400 test rows from the runs. The `STALE_QUEUED_SECONDS` republish does not re-check for a recent event under the row lock (one beat instance, so one recovery task at a time). SES error codes were mapped from the SES v2 API's documented errors and checked only with botocore's Stubber, never against AWS. Idempotency keys never expire.
+
 The user asked (2026-11-20) for an explanation of the notification model and an implementation plan, and will approve before implementation starts.
 
 **Product open questions:** see [prd.md §13](prd.md#13-open-questions) (third queue, retention, cloud target, suppression list, List-Unsubscribe).
@@ -353,12 +384,104 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 1a. ~~Commit task 1.7~~ done by the user 2026-12-04 (`0ccb72b`, pre-commit hooks passed).
 2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
 3. ~~Phase 2 ✅ done 2026-12-08; Phase 3 when the user says so.~~ **Phase 3 ✅ done 2026-12-09** (items 45 to 47 answered the same day). Next: the user commits Phase 3; then Phase 4 (reliability: outbox, retries, dead letters, stale-lease recovery) when the user says so. Its first ask-first items will be listed before any code.
+3b. **Phase 4 built and accepted 2026-12-10.** Next: the user commits Phases 3 and 4; the manual SES send when AWS is available; then Phase 5 (monitoring and tracking: structlog, Prometheus metrics, SES/SNS webhooks, analytics) when the user says so. Phase 5's webhooks are SES-based, so with Gmail SMTP there is no `DELIVERED`/`BOUNCED` status until SES is in use.
 3a. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04; Phase 2 done 2026-12-08 (item 3).
 4. ~~Open (asked 2026-12-08): the TDD rule (rules.md golden rule 8, §2.1, §10) and prd.md FR-9.4 / NFR-Q1–Q5 still require tests at every layer. Whether to relax them too is the user's call; prd.md edits are ask-first.~~ Resolved 2026-12-08: all testing rules removed; test files are temporary (§3).
 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-10: SES provider removed at the user's request
+
+**Asked:** an explanation of the Phase 4 tasks with examples and of why SES was built although Gmail was chosen; then "SES ka code hata do", and a commit message.
+
+**Scan:** no manual changes (both requests).
+
+**Deleted:** `apps/providers/ses.py`.
+
+**Modified:** [registry.py](../apps/providers/registry.py), `apps/providers/apps.py` and `apps/notifications/models.py` (comments), [base.py](../config/settings/base.py), `config/settings/test.py`, [.env.example](../.env.example), [requirements/base.txt](../requirements/base.txt), `tests/unit/test_provider_registry.py`, [phases.md](phases.md) (4.5 unticked, deferred note), [architecture.md](architecture.md) §13 (two rows).
+
+**Commands and real results:** `pip uninstall` of the five packages: done, `pip check` clean. `ruff check .` and `ruff format --check .`: clean. `makemigrations --check`: no changes. `python -m pytest`: 608 passed. `docker compose up -d --build` of the four background services: all up, provider `smtp`, boto3 not in the image. No git commands; a commit message was given to the user in the chat.
+
+**Open:** item 63.
+
+### 2026-12-10: Phase 4 implementation choices confirmed (items 58 to 61)
+
+**Asked:** "Haan, confirm".
+
+**Scan:** no manual changes.
+
+**Changed:** [architecture.md](architecture.md) §15: decision rows D20 to D23. No code changed, so no lint or test run.
+
+**Open:** the manual SES send (Phase 4 stays 🟨); the user's commits for Phases 3 and 4; a go-ahead for Phase 5.
+
+### 2026-12-10: Phase 4 built (reliability and fault tolerance); acceptance 1 to 7 passed
+
+**Asked:** "Ab phase 4 ke baaki proposals approve karke start karo" (after the user put the Gmail SMTP values into `.env` and restarted the workers).
+
+**Scan:** no manual changes (about 12:10 IST). The dev database had no notification in a non-final status before the runs.
+
+**Created:** [apps/notifications/outbox.py](../apps/notifications/outbox.py), [migration 0003](../apps/notifications/migrations/0003_add_reliability_models.py), [run_outbox_relay.py](../apps/notifications/management/commands/run_outbox_relay.py), [replay_dead_letters.py](../apps/notifications/management/commands/replay_dead_letters.py) (plus the two `__init__.py`), [apps/providers/ses.py](../apps/providers/ses.py), [load_tests/reliability_check.py](../load_tests/reliability_check.py).
+
+**Modified:** `apps/notifications/` (models, enums, services, tasks, retry, routing, apps, admin, views, serializers), `apps/otp/services.py` (returns the `Delivery`; docstrings), `apps/providers/` (fake, registry, base and apps docstrings), `apps/core/exceptions.py` (`IdempotencyConflict`), `config/settings/base.py` and `test.py`, `docker-compose.yml`, `.env.example`, `requirements/base.txt`, `load_tests/README.md`, four kept tests (`tests/unit/test_deliver.py`, `test_provider_registry.py`, `test_fake_provider.py` docstring, `tests/api/test_api_docs.py`), and the docs: phases.md (Phase 4 ticks and evidence, Phase 2 known gaps closed), architecture.md (§5.1, §5.3, §7, §8, §9, §12.1, §13, D13 wording), rules.md (§7.4 wording).
+
+**Deleted:** the temporary test file `tests/reliability/test_tmp_phase4.py` (rules golden rule 8).
+
+**Commands and real results:**
+- `pip install boto3==1.44.22 ...`: installed; imports fine under Smart App Control.
+- `makemigrations notifications --name add_reliability_models`, `migrate` on the dev database: OK.
+- Kept suite before the test updates: 604 passed, 4 failed (the expected behaviour changes). After: 608 passed. With the temporary file: 677 passed (69 temporary, all green on the first run). After deleting it: 608 passed.
+- `ruff check .`, `ruff format --check .`: clean (after fixing DJ001, E501, I001, B905 findings). `makemigrations --check`: no changes. `manage.py check`: no issues. `docker compose config --quiet`: valid.
+- Docker stack rebuilt (`worker-otp`, `worker-bulk`, `outbox-relay`, `beat`) on the fake provider for the runs; each run's numbers are in phases.md. Run 1 first looked like a failure: after 10 minutes 999 of 1,000 were `SENT` and 1 was `QUEUED` with 0 attempts. Its task was published at 12:32:23, as Redis was stopping, and never reached a worker; the recovery task republished it at 12:47:33 and it was sent (item 59).
+- Afterwards the four containers were started again without overrides: provider `smtp`, host `smtp.gmail.com` (the user's `.env`). No real email was sent by the assistant. No git commands.
+
+**Not done / open:** the manual SES send (no AWS touched). No real Gmail send was tested by the assistant. Items 58 to 61 need the user's confirmation. Phase 4's status is 🟨 until the SES checkbox is ticked or the user moves it.
+
+### 2026-12-10: Worker SMTP account made overridable (Gmail now, SES later)
+
+**Asked:** "mei email send karne ke liye gmail ka smtp password use karunga chalega na ?", then "Abhi Gmail, SES baad mei".
+
+**Scan:** no manual changes (both requests).
+
+**Changed:**
+- [docker-compose.yml](../docker-compose.yml): the workers' five SMTP values read `WORKER_SMTP_*` with Mailpit defaults instead of fixed Mailpit values.
+- [.env.example](../.env.example): `WORKER_SMTP_HOST`, `WORKER_SMTP_PORT`, `WORKER_SMTP_USE_TLS`, `WORKER_SMTP_USER`, `WORKER_SMTP_PASSWORD` (empty), with the Gmail values in a comment.
+- [architecture.md](architecture.md) §13: one row for the five settings.
+
+**Commands run, real results:** `docker compose config --quiet` with the real `.env`: valid. `docker compose config` with a throwaway env file (dummy POSTGRES values; the first try with an empty file failed on the required POSTGRES variables): defaults resolve to `mailpit`, `"1025"`, `"False"`, empty user and password; with `WORKER_SMTP_HOST=smtp.gmail.com`, `587`, `True` and a user set they resolve to those. No password was printed. No git commands.
+
+**Not done / open:** no real Gmail send was made (the user has to add the App Password to `.env` and run `docker compose up -d worker-otp worker-bulk`). No Python code changed, so ruff was not run. Phase 4 items 49 to 56 still wait for the user.
+
+### 2026-12-10: Q&A, Phase 4 ask-first items listed
+
+**Asked:** "aage ab konsa phase hai and kya karneka hai woh mujhe samjao", then "Haan, list karo" (the Phase 4 ask-first items).
+
+**Scan:** no manual changes (11:51 and 11:55 IST).
+
+**Answer (no files changed except this one):** Phase 4 summarized, then the ask-first list written as §4 items 49 to 56 (boto3, AWS, migrations, `Idempotency-Key` contract, retry policy and claim, OTP delivery path, fake provider Redis db, order). Phase 4 has not started; no answer yet.
+
+**Commands run:** `find`, `date`, `python -m pip install --dry-run boto3` (installed nothing). No git commands.
+
+### 2026-12-09: Q&A, Phase 4 explained in simple words
+
+**Asked:** "ab aage ka phase ko mujhe simple and easy language mei samjao with example".
+
+**Scan:** no manual changes (17:36 IST).
+
+**Answer (no files changed except this one):** explained Phase 4 (reliability) task by task in Hinglish with everyday examples: 4.1 outbox, 4.2 lease, attempt rows and `Idempotency-Key`, 4.3 retries with backoff and jitter (OTP 3 retries, 10 s cap; standard 5 retries, 600 s cap), 4.4 dead letters and replay, 4.5 Amazon SES, 4.6 stale-lease recovery, outbox pruning and fault injection, plus the 7 acceptance tests. Sources: phases.md Phase 4, architecture.md §5.3, rules.md §7.3. Phase 4 has not started; it waits for the user's go-ahead.
+
+**Commands run:** `date`, `find`, `grep`, `awk`. No git commands.
+
+### 2026-12-09: Q&A, where the commit checks (trailing whitespace etc.) come from
+
+**Asked:** "jab koi commit kare tab trailing space and woh sab kaha se check ho raha hai".
+
+**Scan:** no manual changes (16:36 IST); only `.ruff_cache` files were newer than this file.
+
+**Answer (no files changed except this one):** `git commit` runs `.git/hooks/pre-commit` (written by `python -m pre_commit install`), which starts `.venv\Scripts\python.exe -m pre_commit` with `.pre-commit-config.yaml`. That config lists 9 hooks: 7 from pre-commit-hooks v6.0.0 (trailing whitespace, end of file, yaml, toml, merge conflict, large files, private key) and 2 from ruff-pre-commit v0.17.6 (ruff check `--fix`, ruff format). Ruff settings come from `pyproject.toml`. The hook code is cached in `%USERPROFILE%\.cache\pre-commit\repo*`. No CI, `.editorconfig` or `.vscode` settings exist, so these hooks are the only commit-time checks.
+
+**Commands run:** `find`, `ls`, `cat`, `grep`, `date`. No git commands.
 
 ### 2026-12-09: Phase 3 choices confirmed (items 45 to 47); Phase 3 done
 

@@ -3,7 +3,8 @@
 deliver() builds an EmailMessage, calls provider.send() and gets a SendResult back. A provider
 that fails raises one of two errors, so the caller never needs to know which server it was:
 
-- TransientProviderError: try again later (timeout, server busy, SMTP 4xx). Retried in Phase 4.
+- TransientProviderError: try again later (timeout, server busy, SMTP 4xx). Retried with
+  backoff (apps/notifications/retry.py).
 - PermanentProviderError: retrying won't help (address refused, bad credentials, SMTP 5xx).
 
 Providers never touch the database (rules.md §4).

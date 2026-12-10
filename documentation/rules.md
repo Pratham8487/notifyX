@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Applies to** | Every contributor: humans and AI coding assistants |
-| **Last updated** | 2026-12-09 |
+| **Last updated** | 2026-12-10 |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [phases.md](phases.md) · [memory.md](memory.md) |
 
 **MUST / MUST NOT** are hard rules. **SHOULD** rules may be broken only with a stated reason in the PR or chat. If a rule conflicts with a request, stop and ask; do not quietly pick one.
@@ -292,7 +292,7 @@ ProviderError(NotifyXError)
 
 - Never use a bare `except:` or catch `BaseException`. Catch the narrowest exception that you can handle.
 - Re-raise with context: `raise TransientProviderError(...) from exc`.
-- Every external call has a timeout: SES connect 5 s / read 10 s (botocore `retries={"max_attempts": 1}`); SMTP 10 s; Redis socket 2 s; SNS certificate fetch 5 s.
+- Every external call has a timeout: SES connect 5 s / read 10 s (botocore `retries={"total_max_attempts": 1}`: one attempt in total, no retries inside botocore); SMTP 10 s; Redis socket 2 s; SNS certificate fetch 5 s.
 - Fail fast at startup: missing required config (e.g. `OTP_HASH_SECRET` in production) or invalid relationships (retry cap ≥ visibility timeout) raise `ImproperlyConfigured`.
 - Webhook view: return `200` only after the event is stored; `403` for bad signature or topic; `400` for malformed input; let transient DB errors surface as `500` so SNS retries.
 - `on_commit` publish callbacks catch broker errors, log a WARNING and return. The outbox relay is the safety net.

@@ -9,7 +9,7 @@ from apps.core import validators
 from apps.core.serializers import APIModelSerializer
 from apps.email_templates.models import EmailTemplate
 from apps.notifications.enums import Priority
-from apps.notifications.models import Notification
+from apps.notifications.models import IDEMPOTENCY_KEY_MAX_LENGTH, Notification
 
 # Input limit (rules.md §9): `context` is at most 32 KB of compact UTF-8 JSON.
 MAX_CONTEXT_BYTES = 32 * 1024
@@ -52,8 +52,20 @@ class NotificationCreateSerializer(serializers.Serializer):
         return value
 
 
+class IdempotencyKeySerializer(serializers.Serializer):
+    """The optional `Idempotency-Key` request header of POST (PRD FR-2.3)."""
+
+    idempotency_key = serializers.RegexField(
+        # Visible ASCII only: the key is an opaque token, compared byte for byte.
+        r"^[\x21-\x7e]+$",
+        max_length=IDEMPOTENCY_KEY_MAX_LENGTH,
+        error_messages={"invalid": "Must be 1 to 255 visible ASCII characters, without spaces."},
+    )
+
+
 class NotificationAcceptedSerializer(APIModelSerializer):
-    """The 202 response to POST (architecture.md §10)."""
+    """The response to POST (architecture.md §10): 202 when the notification was created, 200
+    when an Idempotency-Key returned the one created before."""
 
     class Meta:
         model = Notification

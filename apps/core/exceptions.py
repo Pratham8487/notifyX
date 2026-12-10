@@ -2,7 +2,7 @@
 
     {"error": {"code": ..., "message": ..., "details": {...}, "request_id": ...}}
 
-See architecture.md §10 and rules.md §7. IdempotencyConflict arrives in Phase 4.
+See architecture.md §10 and rules.md §7.
 """
 
 import logging
@@ -60,6 +60,14 @@ class TemplateError(NotifyXError):
     code = "template_error"
     message = "The template could not be rendered."
     http_status = 400
+
+
+class IdempotencyConflict(NotifyXError):
+    """The Idempotency-Key was already used with a different request body (PRD FR-2.3)."""
+
+    code = "idempotency_conflict"
+    message = "This Idempotency-Key was already used with a different request body."
+    http_status = 409
 
 
 class RateLimited(NotifyXError):

@@ -7,6 +7,7 @@ Environment variables are read only in this package (rules.md §3.1).
 
 from pathlib import Path
 
+from celery.schedules import crontab
 from decouple import Csv, config
 
 # Queues and routes are defined once there (rules.md §4); it imports only kombu.
@@ -183,8 +184,8 @@ DATABASES = {
 # EMAIL DELIVERY (architecture.md §13)
 # ============================================================
 
-# Who sends the email: smtp | console | fake (ses arrives in Phase 4). Tests force "fake";
-# production accepts only smtp or ses.
+# Who sends the email: smtp | console | fake (Amazon SES is deferred, phases.md task 4.5).
+# Tests force "fake"; production accepts only smtp or ses.
 EMAIL_PROVIDER = config("EMAIL_PROVIDER", default="smtp")
 
 # Sender for clients without a from_email of their own (PRD FR-1.7).
@@ -202,6 +203,16 @@ SMTP_TIMEOUT_SECONDS = config("SMTP_TIMEOUT_SECONDS", default=10, cast=int)
 
 # EMAIL_PROVIDER=fake only: how long each send takes, like a real provider (architecture.md §13).
 FAKE_PROVIDER_LATENCY_MS = config("FAKE_PROVIDER_LATENCY_MS", default=100, cast=int)
+# Fault injection for the reliability checks (phases.md task 4.6). Rates are 0.0 to 1.0: the
+# share of sends that fail with a transient or a permanent error.
+FAKE_PROVIDER_TRANSIENT_RATE = config("FAKE_PROVIDER_TRANSIENT_RATE", default=0.0, cast=float)
+FAKE_PROVIDER_PERMANENT_RATE = config("FAKE_PROVIDER_PERMANENT_RATE", default=0.0, cast=float)
+# "" | timeout (every send times out, nothing is sent) | accept_then_timeout (a notification's
+# first send is accepted and then reported as a timeout, so the retry sends it twice).
+FAKE_PROVIDER_MODE = config("FAKE_PROVIDER_MODE", default="")
+# Count sends per notification in Redis db 1 (key fake:sends) instead of in memory, so
+# duplicates can be counted across worker processes and containers.
+FAKE_PROVIDER_RECORD_IN_REDIS = config("FAKE_PROVIDER_RECORD_IN_REDIS", default=False, cast=bool)
 
 
 # ============================================================
@@ -220,7 +231,7 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # Workers wait for Redis instead of exiting when it is still starting.
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # The API publishes once and never waits on a down broker (a POST would hang for seconds).
-# A failed publish is logged; the Phase 4 outbox relay publishes it again.
+# A failed publish is logged; the outbox relay publishes it again.
 CELERY_TASK_PUBLISH_RETRY = False
 # Celery would turn a worker's stdout into WARNING log records. ConsoleProvider prints whole
 # emails to stdout, and email bodies must never go through logging (rules.md §8).
@@ -238,7 +249,7 @@ CELERY_RESULT_BACKEND = None
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 
-# Bound every provider call. The hard limit also sets the PROCESSING lease (Phase 4).
+# Bound every provider call. The PROCESSING lease below is twice the hard limit.
 CELERY_TASK_SOFT_TIME_LIMIT = 25
 CELERY_TASK_TIME_LIMIT = 30
 
@@ -248,8 +259,58 @@ CELERY_TASK_DEFAULT_QUEUE = routing.BULK_QUEUE
 # A route to a queue that isn't listed above is an error, not a new queue no worker reads.
 CELERY_TASK_CREATE_MISSING_QUEUES = False
 
-# Longest retry countdown in seconds (architecture.md §5.3); retries arrive in Phase 4.
+# Housekeeping, on the `maintenance` queue (architecture.md §9). A static schedule: exactly
+# one beat process sends these. A recovery run that waited longer than a minute is dropped,
+# because the next one is already queued.
+CELERY_BEAT_SCHEDULE = {
+    "recover-stale-processing": {
+        "task": routing.RECOVER_STALE_TASK,
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    },
+    "prune-outbox": {
+        "task": routing.PRUNE_OUTBOX_TASK,
+        "schedule": crontab(hour=3, minute=30),
+    },
+}
+
+
+# ============================================================
+# RELIABILITY (architecture.md §5.3, §9): retries, leases, outbox. Checked at startup by
+# NotificationsConfig.ready().
+# ============================================================
+
+# Retries after the first attempt, for transient errors only. The wait before retry n
+# (n = 0 for the first) is a random time up to base x 2^n seconds, capped ("full jitter").
+EMAIL_MAX_RETRIES = config("EMAIL_MAX_RETRIES", default=5, cast=int)
+OTP_MAX_RETRIES = config("OTP_MAX_RETRIES", default=3, cast=int)
+EMAIL_RETRY_BASE_SECONDS = 30
+OTP_RETRY_BASE_SECONDS = 1
+# Longest retry countdown in seconds. An OTP email is also never retried past its expiry.
 RETRY_BACKOFF_MAX_SECONDS = config("RETRY_BACKOFF_MAX_SECONDS", default=600, cast=int)
+OTP_RETRY_BACKOFF_MAX_SECONDS = 10
+
+# A PROCESSING row whose worker has shown no result for this long is taken over: its worker
+# is dead, because no task outlives CELERY_TASK_TIME_LIMIT.
+PROCESSING_LEASE_SECONDS = 60
+# A QUEUED row that no worker has picked up for this long gets its task published again (a
+# killed worker takes its prefetched tasks with it). Must exceed RETRY_BACKOFF_MAX_SECONDS,
+# or a row waiting for its retry would be sent early.
+STALE_QUEUED_SECONDS = config("STALE_QUEUED_SECONDS", default=900, cast=int)
+
+# Outbox relay (manage.py run_outbox_relay): how often it looks for unpublished events when
+# idle, and how many it takes at once.
+OUTBOX_POLL_INTERVAL_SECONDS = config("OUTBOX_POLL_INTERVAL_SECONDS", default=1.0, cast=float)
+OUTBOX_BATCH_SIZE = config("OUTBOX_BATCH_SIZE", default=100, cast=int)
+# A publisher reserves an event for this long; if it dies, the event becomes available again.
+OUTBOX_CLAIM_SECONDS = 30
+# Longest wait between publish attempts while the broker is down.
+OUTBOX_PUBLISH_BACKOFF_MAX_SECONDS = 30
+# After a failed publish the API leaves new events to the relay for this long, instead of
+# making every request wait for a broker that is down.
+OUTBOX_FAST_PATH_PAUSE_SECONDS = 5
+# Published events are deleted after this many days (prune_outbox).
+OUTBOX_RETENTION_DAYS = 7
 
 
 # ============================================================

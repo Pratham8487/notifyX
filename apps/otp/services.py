@@ -31,7 +31,7 @@ from apps.email_templates.models import EmailTemplate
 from apps.email_templates.rendering import render_email
 from apps.notifications import services as notification_services
 from apps.notifications.models import Notification
-from apps.notifications.services import DeliveryCancelled
+from apps.notifications.services import Delivery, DeliveryCancelled
 from apps.otp import store
 
 logger = logging.getLogger(__name__)
@@ -88,8 +88,8 @@ def send_otp(api_client: APIClient, *, recipient: str, purpose: str) -> SentOtp:
 
     Raises ValidationError (recipient, purpose), TemplateError (a client's own otp_default
     template that doesn't render), RateLimited, ServiceUnavailable (Redis down). Side effects:
-    Redis db 2 writes, one INSERT, one broker publish, an UPDATE when a code is superseded,
-    logs with IDs only.
+    Redis db 2 writes, the notification and its outbox event INSERTed together, one broker
+    publish, an UPDATE when a code is superseded, logs with IDs only.
     """
     try:
         recipient = validate_recipient(recipient)
@@ -177,23 +177,27 @@ def _otp_template(api_client: APIClient) -> EmailTemplate:
 # Delivery (otp worker)
 
 
-def deliver_otp(notification_id: UUID | str) -> None:
+def deliver_otp(notification_id: UUID | str) -> Delivery:
     """Send one OTP email: the body of the send_otp_email task (phases.md task 3.4).
 
     notifications.services.deliver() claims, sends and records the row; this adds the code
     from the encrypted delivery copy in memory only, and deletes the copy once the provider has
     accepted the email. A code that expired, was superseded or was already used is never sent:
-    the row ends CANCELLED (FR-4.9). Idempotent like deliver().
+    the row ends CANCELLED (FR-4.9). A transient failure is retried only while the wait ends
+    before the code expires (FR-6.1); the delivery copy stays in Redis until the email is
+    accepted, so the retry can still read it. Idempotent like deliver(), whose result this
+    returns.
     """
-    notification_services.deliver(
+    return notification_services.deliver(
         notification_id, extra_context=_code_context, after_send=_discard_delivery_copy
     )
 
 
 def _code_context(notification: Notification) -> dict[str, Any]:
     """{"code": ...} from the delivery copy, or DeliveryCancelled. Raises ServiceUnavailable
-    if Redis is down, and crypto.DecryptionError if this worker's OTP_ENCRYPTION_KEY isn't the
-    API's (the row then fails as unhandled_error, logged with its traceback)."""
+    if Redis is down (a transient error: retried), and crypto.DecryptionError if this worker's
+    OTP_ENCRYPTION_KEY isn't the API's (the row then fails as unhandled_error, logged with its
+    traceback)."""
     challenge_id, expires_at = notification.otp_challenge_id, notification.expires_at
     if challenge_id is None or expires_at is None:
         raise DeliveryCancelled(UNAVAILABLE)

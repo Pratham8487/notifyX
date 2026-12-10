@@ -1,7 +1,7 @@
 """services.deliver(): render, send and record the result (phases.md task 1.7).
 
 deliver() is the Celery task body (tasks.py), so it takes an ID and must be safe to run
-twice. In Phase 1 every failure is final: transient errors are retried only from Phase 4.
+twice. A permanent failure is final; a transient one goes back to QUEUED for a retry.
 """
 
 import logging
@@ -115,29 +115,39 @@ def test_without_a_client_from_email_the_default_sender_is_used(make, fake_provi
     assert fake_provider.messages_for(notification.id)[0].from_email == "no-reply@notifyx.example"
 
 
-# --- Failures: every one ends FAILED with a safe code ------------------------------------------
+# --- Failures: a permanent one ends FAILED with a safe code; a transient one is retried ---------
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        PermanentProviderError(code="smtp_recipient_refused"),
-        # Phase 1 has no retries: a transient error is final too (Phase 4 retries it).
-        TransientProviderError(code="smtp_timeout"),
-    ],
-)
-def test_a_provider_error_marks_the_row_failed(make, fake_provider, mocker, error):
+def test_a_permanent_provider_error_marks_the_row_failed(make, fake_provider, mocker):
+    error = PermanentProviderError(code="smtp_recipient_refused")
     notification = make()
     mocker.patch.object(fake_provider, "send", autospec=True, side_effect=error)
 
-    deliver(notification.id)
+    delivery = deliver(notification.id)
 
     notification = reloaded(notification)
+    assert (delivery.status, delivery.retry_in) == (Status.FAILED, None)
     assert notification.status == Status.FAILED
     assert notification.last_error_code == error.code
     assert notification.attempt_count == 1
     assert notification.failed_at is not None
     assert (notification.sent_at, notification.provider_message_id) == (None, None)
+
+
+def test_a_transient_provider_error_goes_back_to_queued_for_a_retry(make, fake_provider, mocker):
+    error = TransientProviderError(code="smtp_timeout")
+    notification = make()
+    mocker.patch.object(fake_provider, "send", autospec=True, side_effect=error)
+
+    delivery = deliver(notification.id)
+
+    notification = reloaded(notification)
+    assert delivery.status == Status.QUEUED
+    assert 0 <= delivery.retry_in <= 30  # the first retry: at most the 30 s base
+    assert notification.status == Status.QUEUED
+    assert notification.last_error_code == error.code
+    assert notification.attempt_count == 1
+    assert (notification.failed_at, notification.sent_at) == (None, None)
 
 
 def test_a_provider_error_is_logged_with_its_code(make, fake_provider, mocker, caplog):

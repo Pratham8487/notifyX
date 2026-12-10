@@ -34,8 +34,8 @@ def test_an_unknown_provider_is_a_configuration_error(settings):
         get_provider()
 
 
-def test_ses_is_not_available_before_phase_4(settings):
+def test_ses_is_not_built(settings):
     settings.EMAIL_PROVIDER = "ses"
 
-    with pytest.raises(ImproperlyConfigured, match="Phase 4"):
+    with pytest.raises(ImproperlyConfigured, match="deferred"):
         get_provider()

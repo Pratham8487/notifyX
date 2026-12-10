@@ -33,6 +33,25 @@ class Priority(models.TextChoices):
     LOW = "LOW"
 
 
+class AttemptOutcome(models.TextChoices):
+    """How one send attempt ended (NotificationAttempt.outcome; rules.md §7.3).
+
+    An attempt row is written when a worker claims the notification, with no outcome yet. It
+    stays empty only while the send runs, or for good if the worker died before recording it.
+    """
+
+    SUCCESS = "SUCCESS"
+    TRANSIENT_ERROR = "TRANSIENT_ERROR"  # retried while retries are left
+    PERMANENT_ERROR = "PERMANENT_ERROR"  # never retried
+    UNHANDLED_ERROR = "UNHANDLED_ERROR"  # a bug: never retried, dead-lettered
+    CANCELLED = "CANCELLED"  # an OTP that expired or was superseded: nothing was sent
+
+
+class DeadLetterReason(models.TextChoices):
+    RETRIES_EXHAUSTED = "RETRIES_EXHAUSTED"
+    UNHANDLED_EXCEPTION = "UNHANDLED_EXCEPTION"
+
+
 # Each status, and the statuses it may move to.
 TRANSITIONS: dict[Status, frozenset[Status]] = {
     Status.PENDING: frozenset({Status.QUEUED, Status.CANCELLED}),

@@ -1,7 +1,7 @@
 """FakeProvider: sends nothing, records every send per notification.
 
-Latency comes from FAKE_PROVIDER_LATENCY_MS (0 in test settings); failure injection arrives in
-Phase 4.
+Latency comes from FAKE_PROVIDER_LATENCY_MS (0 in test settings); fault injection is off in
+test settings.
 """
 
 import uuid
