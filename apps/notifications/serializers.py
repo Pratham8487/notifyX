@@ -9,7 +9,11 @@ from apps.core import validators
 from apps.core.serializers import APIModelSerializer
 from apps.email_templates.models import EmailTemplate
 from apps.notifications.enums import Priority
-from apps.notifications.models import IDEMPOTENCY_KEY_MAX_LENGTH, Notification
+from apps.notifications.models import (
+    IDEMPOTENCY_KEY_MAX_LENGTH,
+    Notification,
+    NotificationAttempt,
+)
 
 # Input limit (rules.md §9): `context` is at most 32 KB of compact UTF-8 JSON.
 MAX_CONTEXT_BYTES = 32 * 1024
@@ -107,6 +111,40 @@ class NotificationSerializer(APIModelSerializer):
             "sent_at",
             "failed_at",
         ]
+        read_only_fields = fields
+
+
+class NotificationAttemptSerializer(APIModelSerializer):
+    """One send attempt inside the notification detail (PRD FR-6.5).
+
+    `outcome` is null while the send runs, and stays null if its worker died before recording
+    a result. `error_code` is a short code, never the provider's reply.
+    """
+
+    outcome = _BlankAsNullField(read_only=True)
+    error_code = _BlankAsNullField(read_only=True)
+
+    class Meta:
+        model = NotificationAttempt
+        fields = [
+            "attempt_number",
+            "provider",
+            "outcome",
+            "error_code",
+            "duration_ms",
+            "started_at",
+            "finished_at",
+        ]
+        read_only_fields = fields
+
+
+class NotificationDetailSerializer(NotificationSerializer):
+    """GET detail: the list item's fields plus every send attempt, oldest first."""
+
+    attempts = NotificationAttemptSerializer(many=True, read_only=True)
+
+    class Meta(NotificationSerializer.Meta):
+        fields = [*NotificationSerializer.Meta.fields, "attempts"]
         read_only_fields = fields
 
 

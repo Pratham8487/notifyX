@@ -23,8 +23,14 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.utils import timezone
 
 from apps.clients.models import APIClient
-from apps.core import crypto
-from apps.core.exceptions import NotFound, OTPAttemptsExceeded, OTPExpired, OTPInvalid
+from apps.core import crypto, metrics
+from apps.core.exceptions import (
+    NotFound,
+    OTPAttemptsExceeded,
+    OTPError,
+    OTPExpired,
+    OTPInvalid,
+)
 from apps.core.validators import validate_recipient
 from apps.email_templates import services as template_services
 from apps.email_templates.models import EmailTemplate
@@ -217,6 +223,20 @@ def _discard_delivery_copy(notification: Notification) -> None:
 
 
 def verify_otp(api_client: APIClient, *, challenge_id: UUID, code: str) -> None:
+    """Check a code against the client's challenge; returns only when it is correct.
+
+    Counts the result for the metrics (verified, invalid, expired, attempts_exceeded) and
+    otherwise is _check_otp(), which documents the rules, errors and side effects.
+    """
+    try:
+        _check_otp(api_client, challenge_id=challenge_id, code=code)
+    except OTPError as exc:
+        metrics.otp_verification(exc.code.removeprefix("otp_"))
+        raise
+    metrics.otp_verification("verified")
+
+
+def _check_otp(api_client: APIClient, *, challenge_id: UUID, code: str) -> None:
     """Check a code against the client's challenge; returns only when it is correct.
 
     The attempt is counted atomically before the comparison, so parallel guesses can't pass

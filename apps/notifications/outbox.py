@@ -26,8 +26,11 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Now
+from django.utils import timezone
 from kombu.exceptions import OperationalError as BrokerError
 
+from apps.core import metrics
+from apps.core.redis import client_for
 from apps.notifications import routing
 from apps.notifications.enums import Kind, Status
 from apps.notifications.models import Notification, OutboxEvent
@@ -35,6 +38,8 @@ from apps.notifications.models import Notification, OutboxEvent
 logger = logging.getLogger(__name__)
 
 DISPATCH_EVENT = "notification.dispatch"
+# kombu's Redis transport names a queue's list for priority step N "<queue><sep>N".
+_PRIORITY_SEPARATOR = "\x06\x16"
 
 # time.monotonic() until which this process leaves new events to the relay (see dispatch()).
 _fast_path_paused_until = 0.0
@@ -133,6 +138,46 @@ def relay_batch() -> RelayResult:
             return RelayResult(claimed=len(events), published=published, broker_down=True)
         published += 1
     return RelayResult(claimed=len(events), published=published)
+
+
+def measure() -> tuple[int, float]:
+    """Set the outbox gauges and return them: how many events are due and unpublished, and
+    the age in seconds of the oldest (0 when there is none). Events that are held back (a
+    retry's wait, a reservation, a backoff) are not due and don't count.
+
+    Called by the relay loop every few seconds. Side effect: two small queries.
+    """
+    due = OutboxEvent.objects.filter(published_at__isnull=True, available_at__lte=Now())
+    oldest = due.order_by("id").values_list("created_at", flat=True).first()
+    unpublished = due.count() if oldest is not None else 0
+    lag = (timezone.now() - oldest).total_seconds() if oldest is not None else 0.0
+    metrics.outbox_measured(unpublished=unpublished, lag_seconds=lag)
+    return unpublished, lag
+
+
+def measure_queues() -> dict[str, int]:
+    """Set the queue-length gauges and return them: the task messages waiting in each Celery
+    queue. With the Redis broker a queue is one list per priority step (the first under the
+    queue's own name, the others with kombu's separator and the step), so their lengths are
+    added up.
+
+    Called by the relay loop every few seconds. Side effect: one Redis round trip to the
+    broker database (db 0), read-only. Raises redis.RedisError if the broker is down.
+    """
+    names = [queue.name for queue in routing.TASK_QUEUES]
+    steps = routing.PRIORITY_STEPS
+    with client_for(settings.CELERY_BROKER_URL).pipeline(transaction=False) as pipe:
+        for name in names:
+            for step in steps:
+                pipe.llen(f"{name}{_PRIORITY_SEPARATOR}{step}" if step else name)
+        counts = pipe.execute()
+    lengths = {
+        name: sum(counts[index * len(steps) : (index + 1) * len(steps)])
+        for index, name in enumerate(names)
+    }
+    for name, length in lengths.items():
+        metrics.queue_measured(queue=name, length=length)
+    return lengths
 
 
 def prune(*, older_than_days: int | None = None) -> int:

@@ -14,8 +14,8 @@ The six phases follow the milestones in [NotifyX_Project_Overview.md](NotifyX_Pr
 | [1](#phase-1--core-notification-service) | Core notification service | 1 | ✅ Done (2026-12-04) |
 | [2](#phase-2--asynchronous-processing) | Asynchronous processing | 2 | ✅ Done (2026-12-08) |
 | [3](#phase-3--secure-otp-service) | Secure OTP service | 3 | ✅ Done (2026-12-09) |
-| [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | 🟨 In progress (2026-12-10: everything built and accepted except task 4.5, Amazon SES, deferred by the user: Gmail SMTP is the provider) |
-| [5](#phase-5--monitoring-and-tracking) | Monitoring and tracking | 5 | ⬜ Not started |
+| [4](#phase-4--reliability-and-fault-tolerance) | Reliability and fault tolerance | 4 | ✅ Done (2026-12-10; task 4.5, Amazon SES, deferred by the user: Gmail SMTP is the provider) |
+| [5](#phase-5--monitoring-and-tracking) | Monitoring and tracking | 5 | 🟨 In progress (2026-12-10: 5.3, 5.4 and 5.5 built and checked; the user still has to look at the Grafana dashboard once; 5.1 and the SES parts of 5.2 deferred with SES) |
 | [6](#phase-6--production-readiness) | Production readiness | 6 | ⬜ Not started |
 
 Status values: ⬜ Not started · 🟨 In progress · ✅ Done.
@@ -303,7 +303,9 @@ Distributed-systems reliability: the dual-write problem and the outbox fix, at-l
 
 ### Tasks
 
-**5.1 Provider webhooks**
+> **Scope without SES (user decision, 2026-12-10):** NotifyX sends through Gmail SMTP, which reports no delivery or bounce events. Task 5.1, the SES parts of 5.2 and acceptance criteria 1 to 3 are **deferred** together with task 4.5. Built: 5.3, 5.4, 5.5 and the attempts in the notification detail.
+
+**5.1 Provider webhooks** (deferred with SES)
 - [ ] `ProviderEvent` model (unique `provider_event_id`).
 - [ ] `sns.py`: signature verification (SignatureVersion 1 and 2), `SigningCertURL` host validation, certificate cache, `TopicArn` allowlist.
 - [ ] `POST /api/v1/webhooks/email/`: subscription confirmation via boto3; store event; apply transition; response codes per architecture §5.4.
@@ -314,28 +316,30 @@ Distributed-systems reliability: the dual-write problem and the outbox fix, at-l
 - [ ] `ses_events.py`: map Delivery → `DELIVERED`, permanent Bounce → `BOUNCED`, transient Bounce and Complaint → recorded only.
 - [ ] Correlate by `notification_id` tag, falling back to `provider_message_id`.
 - [ ] Monotonic transitions (out-of-order events ignored); `delivered_at` recorded.
-- [ ] Notification detail endpoint includes attempts and provider events.
+- [x] Notification detail endpoint includes attempts (`attempts`: number, provider, outcome, error code, duration, times). Provider events: deferred with SES.
 - [ ] Beat task `prune_raw_payloads` (30 days).
 
 **5.3 Analytics** — `GET /api/v1/analytics/`
-- [ ] Counts by status; delivery, bounce and complaint rates; avg and p95 queue wait and end-to-end by kind; retry counts; date range ≤ 31 days.
+- [x] Counts by status and kind; sent and failed rates; avg and p95 queue wait and end-to-end by kind; retry and dead-letter counts; date range ≤ 31 days (`created_after`, `created_before`; default the last 7 days). App `apps/analytics` (startapp, no tables), throttle scope `analytics`. Delivery, bounce and complaint rates: deferred with SES.
 
 **5.4 Structured logging**
-- [ ] structlog setup (JSON in production, console in dev); request middleware and Celery signal bindings. Replaces the interim key=value formatter (`apps/core/logging.py`, added in Phase 2) and adds `LOG_FORMAT`.
-- [ ] Redaction processor (OTP, keys, auth headers, context) and recipient masking; replaces the Phase 3 interim filter.
+- [x] structlog setup (JSON in production, console in dev); request middleware and Celery signal bindings. Replaces the interim key=value formatter (`apps/core/logging.py`, added in Phase 2) and adds `LOG_FORMAT`. Existing `logging.getLogger()` call sites are routed through the same structlog chain (`ProcessorFormatter`), so they were not rewritten.
+- [x] Redaction processor (OTP, keys, auth headers, context) and recipient masking; replaces the Phase 3 interim filter.
 
 **5.5 Metrics and dashboards**
-- [ ] `apps/core/metrics.py` with the metrics from architecture §14; prometheus_client multiprocess mode.
-- [ ] django-prometheus for HTTP/DB metrics; worker metrics endpoint; celery-exporter container (task events enabled).
-- [ ] Prometheus and Grafana in compose with a provisioned datasource and the "NotifyX Overview" dashboard.
+- [x] `apps/core/metrics.py` with the metrics from architecture §14 (all but `notifyx_provider_events_total`, deferred with SES); prometheus_client multiprocess mode in the containers.
+- [x] django-prometheus for HTTP metrics (`/metrics` on the API); worker and relay metrics endpoint (`METRICS_PORT`, 9100 in compose); celery-exporter container (task events enabled). Not used: django-prometheus's database backend wrapper, so there are no per-query DB metrics.
+- [x] Prometheus and Grafana in compose with a provisioned datasource and the "NotifyX Overview" dashboard (12 panels). The three containers are in the compose profile `monitoring` (started 2026-12-10 with the user's go-ahead); Grafana is on host port 3030 (`GRAFANA_PORT`), because 3000 was taken on this machine. Queue lengths come from NotifyX's own gauge `notifyx_queue_length` (measured by the relay): celery-exporter 0.12.2 reads only a queue's first Redis list and so misses the other priorities.
 
 ### Acceptance criteria
 
-1. A real SES test send ends `DELIVERED` via the webhook; the SES bounce simulator address ends `BOUNCED`; the complaint simulator is recorded.
-2. A forged webhook (bad signature, foreign cert URL or unknown topic) returns `403` and changes nothing.
-3. The same SNS message delivered twice creates one `ProviderEvent`.
+1. A real SES test send ends `DELIVERED` via the webhook; the SES bounce simulator address ends `BOUNCED`; the complaint simulator is recorded. *Deferred with SES.*
+2. A forged webhook (bad signature, foreign cert URL or unknown topic) returns `403` and changes nothing. *Deferred with SES.*
+3. The same SNS message delivered twice creates one `ProviderEvent`. *Deferred with SES.*
 4. Grafana shows OTP vs bulk queue wait, queue lengths, send outcomes and outbox lag during a smoke run.
+   *Evidence:* 🟨 2026-12-10, on the local stack (fake provider, 300 ms per send, 10% transient faults): all 5 Prometheus targets `up`; Grafana 13.3.3 healthy and the dashboard provisioned without errors. During a smoke run (600 bulk + 10 OTP emails, then 300 emails with Redis stopped for 25 s, then 40 notifications and one OTP through the API) every one of the 12 panel queries returned data from Prometheus: queue wait p95 about 1 s for `otp` against about 58 s for `bulk`; queue length up to 306 (`bulk`); send outcomes `success` and `transient_error`; 131 retries; outbox up to 67 unpublished events and 10.5 s lag during the outage; API requests and latency; created notifications and OTP verifications. **Not done:** the assistant did not log in to Grafana, so the rendered dashboard itself has not been looked at; the user checks it at http://localhost:3030.
 5. Log capture of a full OTP flow contains no code, key or unmasked recipient.
+   *Evidence:* ✅ 2026-12-10, temporary test (28 Phase 5 tests passed, then deleted): send, deliver, one wrong and one right verify through the API, captured with the real JSON formatter: the code, the wrong code, the API key and the recipient were absent; `otp_sent`, `email_sent`, `otp_verify_failed` and `otp_verified` were present. On the Docker stack, worker lines carry `task_id`, `task`, `queue`, `task_retries` and `notification_id`.
 
 ### Out of scope
 

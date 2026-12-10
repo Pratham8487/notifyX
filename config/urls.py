@@ -7,6 +7,10 @@ urlpatterns = [
     path("api/v1/notifications/", include("apps.notifications.urls")),
     path("api/v1/otp/", include("apps.otp.urls")),
     path("api/v1/", include("apps.email_templates.urls")),  # /api/v1/templates/
+    path("api/v1/analytics/", include("apps.analytics.urls")),
+    # Prometheus scrapes /metrics (django-prometheus). Open on the local stack; production
+    # exposure is decided in Phase 6 (rules.md §9).
+    path("", include("django_prometheus.urls")),
     # OpenAPI 3 schema (YAML; ?format=json for JSON) and Swagger UI. Open without a key.
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),

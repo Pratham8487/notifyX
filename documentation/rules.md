@@ -299,7 +299,7 @@ ProviderError(NotifyXError)
 
 ## 8. Logging rules
 
-- Get loggers with `structlog.get_logger(__name__)`. Event names are snake_case past-tense facts: `notification_created`, `email_send_failed`, `otp_verified`.
+- Get loggers with `structlog.get_logger(__name__)` (or `logging.getLogger(__name__)` with `extra={…}`, as the existing code does: both go through the same structlog chain). Event names are snake_case past-tense facts: `notification_created`, `email_send_failed`, `otp_verified`.
 - Bind context instead of formatting strings: `log.info("email_sent", notification_id=..., provider=..., duration_ms=...)`.
 - Always include `request_id` in the API and `task_id`, `notification_id` and `attempt` in workers (bound automatically by middleware and Celery signals).
 

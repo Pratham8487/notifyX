@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "drf_spectacular",
+    "django_prometheus",
     # Custom applications
     "apps.core",
     "apps.clients",
@@ -59,12 +60,15 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.otp",
     "apps.providers",
+    "apps.analytics",
 ]
 
 
 MIDDLEWARE = [
     # First, so every response (even errors from later middleware) carries X-Request-ID.
     "apps.core.middleware.RequestIDMiddleware",
+    # HTTP metrics (django-prometheus): this pair wraps everything below it.
+    "django_prometheus.middleware.PrometheusBeforeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -72,6 +76,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django_prometheus.middleware.PrometheusAfterMiddleware",
 ]
 
 
@@ -122,6 +127,7 @@ REST_FRAMEWORK = {
         "templates": config("THROTTLE_RATE_TEMPLATES", default="300/min"),
         "otp_send": config("THROTTLE_RATE_OTP_SEND", default="600/min"),
         "otp_verify": config("THROTTLE_RATE_OTP_VERIFY", default="1200/min"),
+        "analytics": config("THROTTLE_RATE_ANALYTICS", default="120/min"),
     },
 }
 
@@ -233,6 +239,10 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # The API publishes once and never waits on a down broker (a POST would hang for seconds).
 # A failed publish is logged; the outbox relay publishes it again.
 CELERY_TASK_PUBLISH_RETRY = False
+# Task events for the celery-exporter container (queue lengths, task counts and times;
+# architecture.md §14). They go to the broker, not to the result backend.
+CELERY_WORKER_SEND_TASK_EVENTS = True
+CELERY_TASK_SEND_SENT_EVENT = True
 # Celery would turn a worker's stdout into WARNING log records. ConsoleProvider prints whole
 # emails to stdout, and email bodies must never go through logging (rules.md §8).
 CELERY_WORKER_REDIRECT_STDOUTS = False
@@ -365,38 +375,43 @@ OTP_TEMPLATE_NAME = "otp_default"
 
 
 # ============================================================
-# LOGGING (interim until structlog in Phase 5; architecture.md §13, §14)
+# LOGGING: structlog (apps/core/logging.py; architecture.md §13, §14)
 # ============================================================
 
-# NotifyX's own loggers (`apps.*`) print the message plus their IDs as key=value, to stderr,
-# in the API and in the workers. Django's and Celery's loggers keep their defaults.
+# NotifyX's own loggers (`apps.*`) write structured lines to stderr, in the API and in the
+# workers: the event, its IDs, the request or task context, with secrets, OTP-like values and
+# email addresses masked. Django's and Celery's loggers keep their defaults.
 # propagate=False: inside a worker, Celery's root handler would print every line twice.
 LOG_LEVEL = config("LOG_LEVEL", default="INFO")
+# console (readable key=value lines) | json (one JSON object per line; production's default).
+LOG_FORMAT = config("LOG_FORMAT", default="console")
 
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "key_value": {
-            "()": "apps.core.logging.KeyValueFormatter",
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
-        },
-    },
-    "filters": {
-        # Safety net: masks OTP-like and secret fields before a line is printed (phases.md 3.6).
-        "redact_secrets": {"()": "apps.core.logging.RedactSecretsFilter"},
+        "structured": {"()": "apps.core.logging.build_formatter", "log_format": LOG_FORMAT},
     },
     "handlers": {
-        "console": {
-            "class": "logging.StreamHandler",
-            "formatter": "key_value",
-            "filters": ["redact_secrets"],
-        },
+        "console": {"class": "logging.StreamHandler", "formatter": "structured"},
     },
     "loggers": {
         "apps": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
     },
 }
+
+
+# ============================================================
+# METRICS (apps/core/metrics.py; architecture.md §14)
+# ============================================================
+
+# The API serves /metrics itself. A worker container or the outbox relay serves its own
+# metrics on this port; 0 (the default, a native process) turns that off. docker-compose.yml
+# sets it, together with PROMETHEUS_MULTIPROC_DIR, which prometheus_client reads directly
+# from the environment.
+METRICS_PORT = config("METRICS_PORT", default=0, cast=int)
+# django-prometheus would otherwise query the migrations table whenever a process starts.
+PROMETHEUS_EXPORT_MIGRATIONS = False
 
 
 # ============================================================

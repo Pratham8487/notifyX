@@ -16,6 +16,10 @@ DJANGO_SETTINGS_MODULE=config.settings.development python -m celery -A config wo
 import os
 
 from celery import Celery
+from celery.signals import task_postrun, task_prerun, worker_process_shutdown, worker_ready
+
+from apps.core import logging as log_context
+from apps.core import metrics
 
 # Like wsgi.py: a server process defaults to production settings. Development sets
 # DJANGO_SETTINGS_MODULE explicitly (manage.py, docker-compose.yml).
@@ -24,3 +28,16 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
 app = Celery("notifyx")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
+
+# Every line a task logs carries its task and notification IDs (architecture.md §14).
+task_prerun.connect(log_context.bind_task)
+task_postrun.connect(log_context.unbind_task)
+worker_process_shutdown.connect(metrics.process_exited)
+
+
+@worker_ready.connect
+def _serve_worker_metrics(**_signal):
+    """The worker's main process serves the metrics of all its pool processes."""
+    from django.conf import settings
+
+    metrics.start_metrics_server(settings.METRICS_PORT)

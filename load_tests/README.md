@@ -24,6 +24,19 @@ docker compose up -d worker-otp worker-bulk      # back to Mailpit
 It uses the development database (client `isolation-check`, 1,010 rows per run) and refuses
 to run when `DEBUG` is off.
 
+## Monitoring (Phase 5)
+
+Prometheus, Grafana and celery-exporter are optional compose services:
+
+```bash
+docker compose --profile monitoring up -d
+```
+
+Grafana: http://localhost:3030 (`GRAFANA_PORT`; user `admin`, password `GRAFANA_ADMIN_PASSWORD`), dashboard
+"NotifyX Overview". Prometheus: http://localhost:9090. Both listen on 127.0.0.1 only.
+Prometheus reads the API's metrics from `host.docker.internal:8001/metrics`, so run the API
+with `python manage.py runserver 8001` or change `docker/prometheus/prometheus.yml`.
+
 ## Phase 4 reliability checks
 
 `reliability_check.py` creates a batch of standard emails, waits until each has a final

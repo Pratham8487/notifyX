@@ -10,6 +10,10 @@ from .base import *  # noqa: F403
 
 DEBUG = config("DEBUG", default=True, cast=bool)
 
+# The compose Prometheus reads the API's /metrics through this host name (the API runs on the
+# host, Prometheus in a container). Development only.
+ALLOWED_HOSTS = [*ALLOWED_HOSTS, "host.docker.internal"]  # noqa: F405
+
 
 # ============================================================
 # OTP keys: values in .env win

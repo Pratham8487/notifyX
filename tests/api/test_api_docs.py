@@ -22,6 +22,7 @@ EXPECTED_OPERATIONS = {
     ("/api/v1/templates/{name}/", "put"),
     ("/api/v1/otp/send/", "post"),
     ("/api/v1/otp/verify/", "post"),
+    ("/api/v1/analytics/", "get"),
 }
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 

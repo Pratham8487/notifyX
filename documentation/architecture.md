@@ -499,7 +499,7 @@ The API's `on_commit` fast path reserves its own event the same way, so the fast
 | POST | `/api/v1/otp/send/` | Generate and send OTP | `202` | 3 |
 | POST | `/api/v1/otp/verify/` | Verify OTP | `200` | 3 |
 | POST | `/api/v1/webhooks/email/` | Receive SES events via SNS | `200` | 5 |
-| GET | `/api/v1/analytics/` | Delivery statistics | `200` | 5 |
+| GET | `/api/v1/analytics/` | Statistics of the caller's notifications created in `created_after`..`created_before` (default the last 7 days, at most 31): counts by status and kind, sent and failed rates, avg and p95 queue wait and end-to-end time by kind, retries, dead letters. No delivery or bounce rates while SES is deferred | `200` | 5 |
 | GET | `/health/live/`, `/health/ready/` | Liveness / readiness | `200` / `503` | 6 |
 | GET | `/metrics` | Prometheus (internal network only) | `200` | 5 |
 | GET | `/api/schema/`, `/api/docs/` | OpenAPI schema / Swagger UI; open without an API key (user decision 2026-12-04; production exposure decided in Phase 6) | `200` | 1 |
@@ -617,7 +617,7 @@ notifyX/                                   # repository root
 │   ├── core/                              # shared building blocks (no models of its own beyond abstracts)
 │   │   ├── models.py                      # TimeStampedModel, UUIDModel (abstract)
 │   │   ├── exceptions.py                  # NotifyXError hierarchy + DRF exception handler
-│   │   ├── logging.py                     # interim key=value formatter (Phase 2); structlog + redaction processors (Phase 5)
+│   │   ├── logging.py                     # structlog: formatter (console or JSON), redaction processor, request and task context
 │   │   ├── middleware.py                  # request-id middleware
 │   │   ├── pagination.py                  # cursor pagination defaults
 │   │   ├── viewsets.py                    # ClientScopedViewSet (tenant filtering)
@@ -626,7 +626,7 @@ notifyX/                                   # repository root
 │   │   ├── validators.py                  # validate_recipient() and shared input validators
 │   │   ├── parsers.py                     # SafeJSONParser (32-level nesting limit)
 │   │   ├── serializers.py                 # APIModelSerializer (timestamps in IST)
-│   │   ├── metrics.py                     # Prometheus metric definitions
+│   │   ├── metrics.py                     # Prometheus metric definitions, recording functions, metrics server
 │   │   └── views.py                       # health checks
 │   ├── clients/
 │   │   ├── models.py                      # APIClient
@@ -724,7 +724,7 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `REDIS_CACHE_URL` | `redis://localhost:6379/1` | Throttling cache |
 | `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
 | `REDIS_RETRY_ATTEMPTS` | `1` | Retries after a failed Redis connection (`apps/core/redis.py`); timeouts are never retried. Kept low so a request fails fast with `503` (Phase 3) |
-| `THROTTLE_RATE_NOTIFICATIONS`, `THROTTLE_RATE_TEMPLATES`, `THROTTLE_RATE_OTP_SEND`, `THROTTLE_RATE_OTP_VERIFY` | `6000/min`, `300/min`, `600/min`, `1200/min` | Per-client API rate limits by endpoint group, `<count>/<s\|min\|hour\|day>` (Phase 3) |
+| `THROTTLE_RATE_NOTIFICATIONS`, `THROTTLE_RATE_TEMPLATES`, `THROTTLE_RATE_OTP_SEND`, `THROTTLE_RATE_OTP_VERIFY`, `THROTTLE_RATE_ANALYTICS` | `6000/min`, `300/min`, `600/min`, `1200/min`, `120/min` | Per-client API rate limits by endpoint group, `<count>/<s\|min\|hour\|day>` (Phase 3; analytics Phase 5) |
 | `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `fake`; `ses` is deferred (phases.md task 4.5, user decision 2026-12-10) and raises `ImproperlyConfigured`; production accepts only `smtp` or `ses` |
 | `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS` | `localhost`, `1025`, —, —, `False` | One system-wide SMTP account; Mailpit in dev |
@@ -745,14 +745,14 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `FAKE_PROVIDER_LATENCY_MS`, `FAKE_PROVIDER_TRANSIENT_RATE`, `FAKE_PROVIDER_PERMANENT_RATE` | `100`, `0`, `0` | Fault injection: time per send, and the share (0 to 1) of sends failing with a transient or permanent error |
 | `FAKE_PROVIDER_MODE` | — | `timeout` (every send times out) or `accept_then_timeout` (a notification's first send is accepted, then reported as a timeout, so the retry sends it twice) |
 | `FAKE_PROVIDER_RECORD_IN_REDIS` | `False` | Count the fake provider's sends in Redis db 1 (hash `fake:sends`) instead of in memory; always on in the compose workers |
-| `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | Level of NotifyX's own loggers (since Phase 2); `LOG_FORMAT` (`json` in production) arrives with structlog in Phase 5 |
-| `PROMETHEUS_MULTIPROC_DIR` | `/tmp/prometheus` | Multi-process metrics |
+| `LOG_LEVEL`, `LOG_FORMAT` | `INFO`, `console` | Level of NotifyX's own loggers; `LOG_FORMAT` is `console` (readable `key=value` lines) or `json` (one object per line; the default in `production.py`) |
+| `PROMETHEUS_MULTIPROC_DIR` | — (`/tmp/prometheus` in compose) | Turns on prometheus_client's multiprocess mode; read from the process environment by prometheus_client itself, not from `.env`. Set only in the containers |
+| `METRICS_PORT` | `0` (`9100` in compose) | Port on which a worker or the outbox relay serves its metrics inside the compose network; `0` = off. The API always serves `/metrics` |
+| `GRAFANA_PORT`, `GRAFANA_ADMIN_PASSWORD` | `3030`, `admin` | Host port (127.0.0.1 only) and admin password of the local Grafana; read by `docker-compose.yml` |
 
 ## 14. Observability
 
-**Logs (until Phase 5):** NotifyX's `apps.*` loggers print `timestamp level logger event` followed by their fields as `key=value` (`apps.core.logging.KeyValueFormatter`), in the API and in the workers.
-
-**Logs (from Phase 5):** structlog renders JSON in production and colored console output in development. Every line carries `timestamp`, `level`, `event`, `request_id`, plus `client_id`, `notification_id`, `task_id`, `attempt` and `queue` where they apply. Celery signal handlers bind task context. A redaction processor masks known-sensitive keys as a safety net (see [rules.md §8](rules.md#8-logging-rules)).
+**Logs** (`apps/core/logging.py`): structlog renders one JSON object per line (`LOG_FORMAT=json`, the production default) or a readable `key=value` line (`console`). Every line of the `apps.*` loggers carries `timestamp` (UTC), `level`, `logger` and `event`, plus the bound context: `request_id` and `client_id` in the API (request-ID middleware, API-key authentication), and `task_id`, `task`, `queue`, `task_retries` and `notification_id` in a worker (Celery `task_prerun`/`task_postrun`). `logging.getLogger()` call sites go through the same processor chain as `structlog.get_logger()` (structlog's `ProcessorFormatter`). A redaction processor masks fields whose name looks secret (`code`, `otp`, `context`, `authorization`, `api_key`, `*_token`, `*_secret`, `*_password`, `*_key`, email bodies), any value that is exactly six digits, and every email address (`j***@example.com`), as a safety net (see [rules.md §8](rules.md#8-logging-rules)).
 
 **Metrics** (prefix `notifyx_`):
 
@@ -765,12 +765,13 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `notifyx_end_to_end_seconds` | histogram | `kind` (created → sent) |
 | `notifyx_retries_total` / `notifyx_dead_letters_total` | counter | `kind`, `reason` |
 | `notifyx_outbox_unpublished` / `notifyx_outbox_lag_seconds` | gauge | — |
-| `notifyx_provider_events_total` | counter | `event_type` |
+| `notifyx_provider_events_total` | counter | `event_type` (deferred with SES) |
 | `notifyx_otp_verifications_total` | counter | `result` |
 | HTTP request metrics | — | from django-prometheus |
-| `celery_queue_length` etc. | — | from celery-exporter |
+| `notifyx_queue_length` | gauge | `queue`: task messages waiting, all priorities together (measured by the outbox relay every 5 s) |
+| `celery_task_*`, `celery_worker_*` etc. | — | from celery-exporter. Its `celery_queue_length` reads only a queue's first Redis list, so it misses the `NORMAL` and `LOW` priority messages of `bulk`; use `notifyx_queue_length` |
 
-gunicorn and Celery prefork both run multiple processes, so `prometheus_client` runs in **multiprocess mode** (`PROMETHEUS_MULTIPROC_DIR`). Workers expose metrics on a dedicated port.
+gunicorn and Celery prefork both run multiple processes, so `prometheus_client` runs in **multiprocess mode** (`PROMETHEUS_MULTIPROC_DIR`) in the containers. Each worker container and the outbox relay serve their metrics on `METRICS_PORT` (9100, compose network only); the API serves `/metrics` through django-prometheus. Every series a process will use is created at 0 when it starts (`metrics.initialize()`), so `rate()` sees the first events too. Prometheus (port 9090), Grafana (port `GRAFANA_PORT`, 3030) and celery-exporter are compose services in the profile `monitoring` (`docker compose --profile monitoring up -d`), published on `127.0.0.1` only; Prometheus reads the API at `host.docker.internal:8001`, which `development.py` allows as a host name; the "NotifyX Overview" dashboard is provisioned from `docker/grafana/`.
 
 **Grafana dashboard panels:** OTP vs bulk queue wait (p50/p95/p99) · queue lengths · send rate by outcome · retries and dead letters · outbox lag · delivery/bounce/complaint rates · API latency and error rate.
 

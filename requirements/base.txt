@@ -13,6 +13,7 @@ click-repl==0.4.1
 cryptography==51.0.1
 Django==6.0.1
 django-filter==26.2
+django-prometheus==2.5.0
 djangorestframework==3.18.3
 drf-spectacular==0.30.0
 inflection==0.5.1
@@ -22,6 +23,7 @@ jsonschema-specifications==2025.9.1
 kombu==5.7.0
 MarkupSafe==3.0.4
 packaging==26.3
+prometheus_client==0.26.0
 prompt_toolkit==3.0.53
 psycopg[binary]==3.3.9
 pycparser==3.12
@@ -33,6 +35,7 @@ referencing==0.37.0
 rpds-py==2026.9.1
 six==1.17.0
 sqlparse==0.6.1
+structlog==26.1.0
 typing_extensions==4.16.0
 tzdata==2026.6
 tzlocal==5.4.5

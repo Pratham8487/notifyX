@@ -32,6 +32,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from apps.clients.models import APIClient
+from apps.core import metrics
 from apps.core.exceptions import (
     IdempotencyConflict,
     InvalidTransition,
@@ -44,7 +45,7 @@ from apps.core.validators import validate_recipient
 from apps.email_templates import services as template_services
 from apps.email_templates.models import EmailTemplate
 from apps.email_templates.rendering import render_email
-from apps.notifications import outbox, retry
+from apps.notifications import outbox, retry, routing
 from apps.notifications.enums import (
     TRANSITIONS,
     AttemptOutcome,
@@ -164,6 +165,7 @@ def create_notification(
             request_fingerprint=request_fingerprint,
         )
         _queue_after_commit(notification)
+    metrics.notification_created(kind=notification.kind, priority=notification.priority)
     logger.info(
         "notification_created",
         extra={
@@ -298,6 +300,7 @@ def create_otp_notification(
             expires_at=expires_at,
         )
         _queue_after_commit(notification)
+    metrics.notification_created(kind=notification.kind, priority=notification.priority)
     logger.info(
         "notification_created",
         extra={
@@ -418,6 +421,13 @@ def deliver(
         logger.info("delivery_skipped", extra={"notification_id": str(notification_id)})
         return Delivery(status=None)
     notification, attempt = claimed
+    kind = notification.kind
+    if notification.queued_at and notification.processing_started_at:
+        waited = notification.processing_started_at - notification.queued_at
+        metrics.queue_waited(
+            queue=routing.TASK_ROUTES[routing.TASK_FOR_KIND[kind]]["queue"],
+            seconds=waited.total_seconds(),
+        )
 
     log = {
         "notification_id": str(notification_id),
@@ -442,6 +452,9 @@ def deliver(
             error_code=exc.code,
             last_error_code=exc.code,
         )
+        metrics.send_finished(
+            kind=kind, provider=attempt.provider, outcome=AttemptOutcome.CANCELLED, duration_ms=None
+        )
         logger.info("delivery_cancelled", extra={**log, "reason": exc.code})
         return Delivery(status=Status.CANCELLED)
     except Exception as exc:  # classified below; a bug fails the row rather than leave it stuck
@@ -460,6 +473,13 @@ def deliver(
         provider_message_id=result.provider_message_id,
         last_error_code="",
     )
+    metrics.send_finished(
+        kind=kind,
+        provider=attempt.provider,
+        outcome=AttemptOutcome.SUCCESS,
+        duration_ms=duration_ms,
+    )
+    _observe_end_to_end(notification)
     logger.info("email_sent", extra={**log, "duration_ms": duration_ms})
     return Delivery(status=Status.SENT)
 
@@ -500,7 +520,12 @@ def recover_stale(*, limit: int = 500) -> dict[str, int]:
                     allowed_from=[Status.PROCESSING],
                     last_error_code=LEASE_EXPIRED,
                 )
-                _dead_letter(pk, DeadLetterReason.RETRIES_EXHAUSTED, LEASE_EXPIRED)
+                _dead_letter(
+                    pk,
+                    DeadLetterReason.RETRIES_EXHAUSTED,
+                    LEASE_EXPIRED,
+                    kind=notification.kind,
+                )
                 outcome = "dead_lettered"
             else:
                 transition(
@@ -622,6 +647,7 @@ def _finish(
     error_message: str = "",
     attempt_provider_message_id: str | None = None,
     dead_letter: DeadLetterReason | None = None,
+    kind: str = Kind.STANDARD,
     **fields: Any,
 ) -> bool:
     """Record a send's result in one transaction: PROCESSING -> `to` (with `fields`), the
@@ -642,7 +668,7 @@ def _finish(
             finished_at=Now(),
         )
         if moved and dead_letter is not None:
-            _dead_letter(notification_id, dead_letter, f"{error_code}: {error_message}")
+            _dead_letter(notification_id, dead_letter, f"{error_code}: {error_message}", kind=kind)
     if not moved:
         logger.warning("delivery_result_not_recorded", extra={**log, "target_status": to})
     return moved
@@ -657,6 +683,10 @@ def _handle_failure(
 ) -> Delivery:
     """Classify a failed send (rules.md §7.3), record it, and say whether to retry."""
     outcome, code, message = _classify(exc)
+    kind = notification.kind
+    metrics.send_finished(
+        kind=kind, provider=attempt.provider, outcome=outcome, duration_ms=duration_ms
+    )
     log = {**log, "error_code": code}
     result = {"error_code": code, "error_message": message, "duration_ms": duration_ms}
 
@@ -668,6 +698,7 @@ def _handle_failure(
             )
             if not requeued:
                 return Delivery(status=None)
+            metrics.retry_scheduled(kind=kind, reason=code)
             logger.warning(
                 "email_send_retry_scheduled", extra={**log, "retry_in_s": round(delay, 1)}
             )
@@ -684,6 +715,7 @@ def _handle_failure(
         outcome=outcome,
         log=log,
         dead_letter=reason,
+        kind=kind,
         last_error_code=code,
         **result,
     )
@@ -749,14 +781,28 @@ def _attempts_this_run(notification: Notification) -> int:
     ).count()
 
 
-def _dead_letter(notification_id: UUID | str, reason: DeadLetterReason, last_error: str) -> None:
+def _dead_letter(
+    notification_id: UUID | str, reason: DeadLetterReason, last_error: str, *, kind: str
+) -> None:
     """Create the notification's dead letter, or refresh it when a replay failed again."""
     DeadLetter.objects.update_or_create(
         notification_id=notification_id, defaults={"reason": reason, "last_error": last_error}
     )
+    metrics.dead_lettered(kind=kind, reason=reason)
     logger.error(
         "dead_letter_created", extra={"notification_id": str(notification_id), "reason": reason}
     )
+
+
+def _observe_end_to_end(notification: Notification) -> None:
+    """Record accepted -> SENT, both from the database clock. One primary-key read."""
+    sent_at = (
+        Notification.objects.filter(pk=notification.pk).values_list("sent_at", flat=True).first()
+    )
+    if sent_at is not None:
+        metrics.sent_end_to_end(
+            kind=notification.kind, seconds=(sent_at - notification.created_at).total_seconds()
+        )
 
 
 def _elapsed_ms(started: float | None) -> int | None:

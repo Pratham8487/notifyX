@@ -325,7 +325,20 @@ def test_detail_returns_the_contract_fields(
 
     assert response.status_code == 200
     body = response.json()
-    assert body.keys() == DETAIL_FIELDS
+    # The detail adds the send attempts to the list item's fields (Phase 5).
+    assert body.keys() == DETAIL_FIELDS | {"attempts"}
+    (attempt,) = body["attempts"]
+    assert attempt.keys() == {
+        "attempt_number",
+        "provider",
+        "outcome",
+        "error_code",
+        "duration_ms",
+        "started_at",
+        "finished_at",
+    }
+    assert (attempt["attempt_number"], attempt["provider"]) == (1, "fake")
+    assert (attempt["outcome"], attempt["error_code"]) == ("SUCCESS", None)
     assert body["id"] == created["id"]
     assert (body["status"], body["kind"], body["priority"]) == ("SENT", "STANDARD", "NORMAL")
     assert (body["template"], body["template_version"]) == ("order_receipt", 1)

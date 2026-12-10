@@ -1,11 +1,13 @@
 """Request-ID middleware: every request gets an ID, echoed in the X-Request-ID response header.
 
-The ID appears in error responses (error.request_id) and, from Phase 5, in every log line,
-so a client's report can be matched to the logs.
+The ID appears in error responses (error.request_id) and in every line logged while the
+request runs (apps/core/logging.py), so a client's report can be matched to the logs.
 """
 
 import re
 import uuid
+
+from apps.core.logging import bind_request, clear_context
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -25,6 +27,10 @@ class RequestIDMiddleware:
         else:
             request.request_id = str(uuid.uuid4())
 
-        response = self.get_response(request)
+        bind_request(request.request_id)
+        try:
+            response = self.get_response(request)
+        finally:
+            clear_context()  # the thread serves other requests later
         response[REQUEST_ID_HEADER] = request.request_id
         return response

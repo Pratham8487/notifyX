@@ -1,18 +1,23 @@
 import logging
 import signal
 import threading
+import time
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import Error as DatabaseError
 from django.db import close_old_connections
+from redis import RedisError
 
+from apps.core import metrics
 from apps.notifications import outbox
 
 logger = logging.getLogger(__name__)
 
 # Longest pause between rounds while the broker or the database is down.
 MAX_BACKOFF_SECONDS = 30
+# How often the outbox gauges (unpublished events, lag) are refreshed.
+MEASURE_INTERVAL_SECONDS = 5
 
 
 class Command(BaseCommand):
@@ -47,9 +52,15 @@ class Command(BaseCommand):
                 "poll_interval_s": settings.OUTBOX_POLL_INTERVAL_SECONDS,
             },
         )
+        metrics.start_metrics_server(settings.METRICS_PORT)
         failures = 0
+        measured_at = 0.0
         while not stop.is_set():
             try:
+                if time.monotonic() - measured_at >= MEASURE_INTERVAL_SECONDS:
+                    measured_at = time.monotonic()
+                    outbox.measure()  # before the batch: what was waiting, and for how long
+                    self._measure_queues()
                 result = outbox.relay_batch()
             except DatabaseError:
                 logger.exception("outbox_relay_database_error")
@@ -72,3 +83,12 @@ class Command(BaseCommand):
                 stop.wait(settings.OUTBOX_POLL_INTERVAL_SECONDS)
 
         logger.info("outbox_relay_stopped")
+
+    @staticmethod
+    def _measure_queues() -> None:
+        """Queue lengths are only a gauge: while the broker is down they keep their last
+        value, and the relay's own backoff reports the outage."""
+        try:
+            outbox.measure_queues()
+        except RedisError as exc:
+            logger.warning("queue_length_unavailable", extra={"error": type(exc).__name__})

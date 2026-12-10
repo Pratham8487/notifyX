@@ -31,7 +31,10 @@ def smtp_class(mocker, settings):
     settings.SMTP_TIMEOUT_SECONDS = 7
     # Django asks the OS for this host's name when it connects; keep tests off the network.
     mocker.patch.object(DNS_NAME, "get_fqdn", return_value="worker.notifyx.test")
-    return mocker.patch("smtplib.SMTP", autospec=True)
+    smtp_class = mocker.patch("smtplib.SMTP", autospec=True)
+    # What the server's EHLO answer offers (an instance attribute, so autospec has none).
+    smtp_class.return_value.esmtp_features = {"auth": "LOGIN PLAIN XOAUTH2"}
+    return smtp_class
 
 
 def sent_mime(smtp_class) -> email.message.Message:
@@ -100,12 +103,76 @@ def test_uses_starttls_and_login_when_configured(smtp_class, settings):
 
     smtp = smtp_class.return_value
     smtp.starttls.assert_called_once()
-    smtp.login.assert_called_once_with("mailer@example.com", "app-password")
+    # One AUTH mechanism, by the provider itself: never smtplib.login(), which would try a
+    # second mechanism on a connection the server closed after refusing the first.
+    smtp.auth.assert_called_once_with("PLAIN", smtp.auth_plain)
+    smtp.login.assert_not_called()
+    assert (smtp.user, smtp.password) == ("mailer@example.com", "app-password")
+
+
+def test_login_falls_back_to_the_login_mechanism(smtp_class, settings):
+    settings.SMTP_USER, settings.SMTP_PASSWORD = "mailer@example.com", "app-password"
+    smtp = smtp_class.return_value
+    smtp.esmtp_features = {"auth": "LOGIN XOAUTH2"}
+
+    SMTPProvider().send(make_email_message())
+
+    smtp.auth.assert_called_once_with("LOGIN", smtp.auth_login)
+
+
+def test_no_login_is_possible_without_an_offered_mechanism(smtp_class, settings):
+    """Gmail before STARTTLS offers no AUTH at all: a setup error, never retried."""
+    settings.SMTP_USER, settings.SMTP_PASSWORD = "mailer@example.com", "app-password"
+    smtp = smtp_class.return_value
+    smtp.esmtp_features = {}
+
+    with pytest.raises(PermanentProviderError) as raised:
+        SMTPProvider().send(make_email_message())
+
+    assert raised.value.code == "smtp_not_supported"
+    smtp.auth.assert_not_called()
+    smtp.sendmail.assert_not_called()
+
+
+def test_refused_credentials_fail_once_and_are_never_hidden(smtp_class, settings):
+    """Regression (2026-12-10): Gmail answers 535 and closes the connection. smtplib.login()
+    then tried a second mechanism and reported "connection closed", a retryable error."""
+    settings.SMTP_USER, settings.SMTP_PASSWORD = "mailer@example.com", "wrong"
+    smtp = smtp_class.return_value
+    smtp.auth.side_effect = [
+        smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted"),
+        smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+    ]
+
+    with pytest.raises(PermanentProviderError) as raised:
+        SMTPProvider().send(make_email_message())
+
+    assert raised.value.code == "smtp_auth_failed"
+    assert smtp.auth.call_count == 1
+    smtp.sendmail.assert_not_called()
+    smtp.quit.assert_called_once_with()
+
+
+def test_check_login_sends_nothing(smtp_class, settings):
+    settings.SMTP_USER, settings.SMTP_PASSWORD = "mailer@example.com", "app-password"
+    smtp = smtp_class.return_value
+
+    SMTPProvider().check_login()
+
+    smtp.auth.assert_called_once()
+    smtp.sendmail.assert_not_called()
+    smtp.quit.assert_called_once_with()
+
+    smtp.auth.side_effect = smtplib.SMTPAuthenticationError(535, b"Bad credentials")
+    with pytest.raises(PermanentProviderError) as raised:
+        SMTPProvider().check_login()
+    assert raised.value.code == "smtp_auth_failed"
 
 
 # --- Failures: Transient (retry later, Phase 4) or Permanent (never retry) -------------------
 
-CONNECT, STARTTLS, LOGIN, SENDMAIL = "connect", "starttls", "login", "sendmail"
+# LOGIN is the provider's single AUTH exchange (smtplib.SMTP.auth).
+CONNECT, STARTTLS, LOGIN, SENDMAIL = "connect", "starttls", "auth", "sendmail"
 
 FAILURES = [
     # Could not reach or keep the server.

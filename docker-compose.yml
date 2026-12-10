@@ -2,7 +2,9 @@
 #   Background stack:      docker compose up -d --build worker-otp worker-bulk outbox-relay beat
 #   Databases only:        docker compose up -d postgres redis
 #   Mailpit inbox:         http://localhost:8025
-# Values come from .env in this folder. Phase 6 adds the api and monitoring services.
+#   Monitoring (optional): docker compose --profile monitoring up -d
+#                          Grafana http://localhost:3030, Prometheus http://localhost:9090
+# Values come from .env in this folder. Phase 6 adds the api service.
 #
 # The four background services run the same image: rebuild all of them after a code change.
 #   worker-otp, worker-bulk   send the emails (Celery)
@@ -42,6 +44,11 @@ x-worker: &worker
     FAKE_PROVIDER_PERMANENT_RATE: ${FAKE_PROVIDER_PERMANENT_RATE:-0}
     FAKE_PROVIDER_MODE: ${FAKE_PROVIDER_MODE:-}
     FAKE_PROVIDER_RECORD_IN_REDIS: "True"
+    # Metrics (architecture.md §14): each container serves its own on this port, inside the
+    # compose network only. A worker is several processes, so prometheus_client keeps one
+    # file per process in this folder and the endpoint adds them up.
+    METRICS_PORT: "9100"
+    PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus
     # Retry and recovery timing, overridable for a reliability check.
     RETRY_BACKOFF_MAX_SECONDS: ${RETRY_BACKOFF_MAX_SECONDS:-600}
     STALE_QUEUED_SECONDS: ${STALE_QUEUED_SECONDS:-900}
@@ -118,6 +125,53 @@ services:
       - /tmp/celerybeat-schedule
       - --loglevel=INFO
 
+  # ---- Monitoring (Phase 5). Not started by default: only with --profile monitoring. ----
+
+  # Queue lengths and task counts for Prometheus, from the broker and Celery's task events.
+  celery-exporter:
+    image: danihodovic/celery-exporter:0.12.2
+    profiles: ["monitoring"]
+    command: ["--broker-url=redis://redis:6379/0"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Collects the metrics every 15 s (docker/prometheus/prometheus.yml). Local only.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: ["monitoring"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # the API runs on the host
+    restart: unless-stopped
+
+  # Dashboards on top of Prometheus: "NotifyX Overview" is provisioned from docker/grafana/.
+  # Local only, on GRAFANA_PORT (default 3030, because 3000 is a common port for other local
+  # apps). Log in as admin with GRAFANA_ADMIN_PASSWORD (.env; default "admin", which Grafana
+  # asks you to change at the first login).
+  grafana:
+    image: grafana/grafana:13.3.3
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # No usage reports or update checks sent to Grafana Labs.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
   postgres:
     image: postgres:17
     environment:
@@ -161,3 +215,5 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  prometheus_data:
+  grafana_data:

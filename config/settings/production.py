@@ -24,6 +24,10 @@ if DEBUG:
 if not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
 
+# Machines read production logs: JSON unless LOG_FORMAT says otherwise.
+LOG_FORMAT = config("LOG_FORMAT", default="json")
+LOGGING["formatters"]["structured"]["log_format"] = LOG_FORMAT  # noqa: F405
+
 # console prints emails and fake drops them: neither may ever run in production.
 if EMAIL_PROVIDER not in {"smtp", "ses"}:  # noqa: F405
     raise ImproperlyConfigured(

@@ -4,7 +4,7 @@
                                        (200: a repeated Idempotency-Key; 409: reused with
                                        a different body)
     GET  /api/v1/notifications/        my notifications, newest first, filtered    200
-    GET  /api/v1/notifications/{id}/   one notification's status                   200
+    GET  /api/v1/notifications/{id}/   one notification's status and attempts      200
 
 POST answers before the email goes out: the 202 carries the status at that moment, normally
 QUEUED (a fast worker may already have moved it on; PENDING if the broker is down, and the
@@ -32,6 +32,7 @@ from apps.notifications.serializers import (
     IdempotencyKeySerializer,
     NotificationAcceptedSerializer,
     NotificationCreateSerializer,
+    NotificationDetailSerializer,
     NotificationSerializer,
 )
 
@@ -44,6 +45,17 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Clie
     filterset_class = NotificationFilter
     http_method_names = ["get", "post", "head", "options"]  # no PUT, PATCH or DELETE
     throttle_scope = "notifications"  # per-client rate limit (PRD FR-1.6)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "retrieve":
+            queryset = queryset.prefetch_related("attempts")  # one extra query, not one per row
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return NotificationDetailSerializer
+        return super().get_serializer_class()
 
     @extend_schema(
         request=NotificationCreateSerializer,

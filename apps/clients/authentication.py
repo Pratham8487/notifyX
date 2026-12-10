@@ -4,6 +4,7 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.exceptions import AuthenticationFailed
 
 from apps.clients.services import get_client_for_key, touch_last_used
+from apps.core.logging import bind_client
 
 INVALID_KEY_MESSAGE = "Invalid API key."
 
@@ -35,6 +36,7 @@ class ApiKeyAuthentication(BaseAuthentication):
         if client is None:
             raise AuthenticationFailed(INVALID_KEY_MESSAGE)
         touch_last_used(client)
+        bind_client(client.pk)  # log lines of this request name the client, never the key
         return (client, client)
 
     def authenticate_header(self, request):
