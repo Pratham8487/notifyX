@@ -23,6 +23,10 @@ staticfiles/
 # Environment variables / secrets
 .env
 
+# Load tests: the test client's API key and raw result files
+load_tests/.api_key
+load_tests/results/
+
 
 # Editors / OS
 .vscode/

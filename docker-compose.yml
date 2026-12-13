@@ -49,6 +49,9 @@ x-worker: &worker
     # file per process in this folder and the endpoint adds them up.
     METRICS_PORT: "9100"
     PROMETHEUS_MULTIPROC_DIR: /tmp/prometheus
+    # Tasks per database connection (settings.CELERY_DB_REUSE_MAX); 0 reconnects for every
+    # task. Overridable to measure the difference.
+    CELERY_DB_REUSE_MAX: ${CELERY_DB_REUSE_MAX:-1000}
     # Retry and recovery timing, overridable for a reliability check.
     RETRY_BACKOFF_MAX_SECONDS: ${RETRY_BACKOFF_MAX_SECONDS:-600}
     STALE_QUEUED_SECONDS: ${STALE_QUEUED_SECONDS:-900}
@@ -123,6 +126,29 @@ services:
       - beat
       - --schedule
       - /tmp/celerybeat-schedule
+      - --loglevel=INFO
+
+  # ---- Benchmark control (Phase 6.3, scenario B). Never started by default. ----
+
+  # One pool for everything: OTP and bulk emails share the same processes, as many as the
+  # two dedicated pools have together. It shows what the dedicated OTP pool is worth. Stop
+  # worker-otp and worker-bulk first, or they take the tasks (load_tests/README.md):
+  #   docker compose stop worker-otp worker-bulk
+  #   docker compose up -d worker-shared
+  worker-shared:
+    <<: *worker
+    profiles: ["shared-pool"]
+    command:
+      - celery
+      - -A
+      - config
+      - worker
+      - -Q
+      - otp,bulk,maintenance
+      - -n
+      - shared@%h
+      - --prefetch-multiplier=${WORKER_SHARED_PREFETCH:-4}
+      - --concurrency=${WORKER_SHARED_CONCURRENCY:-12}
       - --loglevel=INFO
 
   # ---- Monitoring (Phase 5). Not started by default: only with --profile monitoring. ----

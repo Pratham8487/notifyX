@@ -1,13 +1,111 @@
 # Load tests
 
-Locust scenarios for NotifyX arrive in Phase 6 (`locustfile.py`, scenarios 0 and A–D;
-see [phases.md](../documentation/phases.md), task 6.3).
+Locust scenarios for NotifyX ([phases.md](../documentation/phases.md), task 6.3). Scenarios
+0, A, B and C are in `locustfile.py`; the fault runs of D are still to come.
 
 Rules:
 
 - Run only against the local compose stack, with `EMAIL_PROVIDER=fake`. Never load-test through SES.
 - Record every run (hardware, configuration, commands, raw numbers) in
   `documentation/benchmarks.md`. Don't claim numbers from anywhere else.
+
+## Locust runs (Phase 6.3)
+
+| File | What it does |
+|---|---|
+| `setup_load_test.py` | Creates the client `load-test` and its template, writes a new API key to `load_tests/.api_key` (git-ignored, never printed) |
+| `locustfile.py` | Sends the load through the HTTP API and reports the API's latency |
+| `measure.py` | Reads the run from the database afterwards: queue wait, delivery time, throughput, retries, dead letters, duplicates |
+
+Locust only sees the API's `202`. The email is sent later by a worker, so every run needs
+both: Locust for the API, `measure.py` for the workers.
+
+```powershell
+# 1. Workers on the fake provider (the same variables for every `docker compose up` of a run)
+$env:WORKER_EMAIL_PROVIDER="fake"; $env:FAKE_PROVIDER_LATENCY_MS="100"
+docker compose up -d --build worker-otp worker-bulk outbox-relay beat
+
+# 2. The API, with rate limits above the load (the defaults answer 429 past 100 requests/s)
+$env:THROTTLE_RATE_NOTIFICATIONS="6000000/min"; $env:THROTTLE_RATE_OTP_SEND="6000000/min"
+python manage.py runserver 8001
+
+# 3. Once, and again whenever you want a fresh key
+python load_tests/setup_load_test.py
+
+# 4. One run, then its measurement (the run id is printed at the end of the Locust run)
+locust -f load_tests/locustfile.py --scenario a --tier 1 --headless --csv load_tests/results/a
+python load_tests/measure.py --run <run id> --json
+
+# 5. Afterwards, in a new shell: workers back on the .env provider
+docker compose up -d worker-otp worker-bulk outbox-relay beat
+```
+
+Without `--headless` Locust serves its web UI on http://localhost:8089.
+
+| `--scenario` | Load | Ends when |
+|---|---|---|
+| `0` baseline | 100 OTP requests | all were sent |
+| `a` isolation | 10,000 bulk + 100 OTP requests, the OTPs spread evenly through the bulk | all were sent |
+| `b` control | the same as `a`, against a single shared worker pool | all were sent |
+| `c` API latency | bulk and OTP requests, 100:1 | the ramp and `--hold-seconds` are over |
+
+| `--tier` | Users | | `--tier` | Users |
+|---|---|---|---|---|
+| `1` | 0 to 500 | | `5` | 3,000 to 5,000 |
+| `2` | 500 to 1,000 | | `6` | 5,000 to 7,500 |
+| `3` | 1,000 to 2,000 | | `7` | 7,500 to 10,000 |
+| `4` | 2,000 to 3,000 | | `0` | plain `-u` / `-r`, no ramp |
+
+Users climb from the tier's first number to its second over `--ramp-seconds` (default 60)
+and stay there. Each user sends one request per second, so users are also the requests per
+second the API is asked for. `--bulk-total` and `--otp-total` change a scenario's budget for a
+small trial run.
+
+### Scenario B: the single shared pool
+
+`worker-shared` (compose profile `shared-pool`) is one pool of 12 processes for the `otp`,
+`bulk` and `maintenance` queues: as many processes as `worker-otp` (4) and `worker-bulk` (8)
+together. Run scenario `a` on the dedicated pools and scenario `b` on this one, with the same
+variables and the same load, and compare the OTP queue wait.
+
+```powershell
+docker compose stop worker-otp worker-bulk          # or they take the tasks
+docker compose up -d worker-shared
+locust -f load_tests/locustfile.py --scenario b --tier 0 -u 50 -r 50 --headless
+python load_tests/measure.py --run <run id> --json
+
+docker compose --profile shared-pool rm -sf worker-shared    # back to the dedicated pools
+docker compose up -d worker-otp worker-bulk
+```
+
+`WORKER_SHARED_CONCURRENCY` (12) and `WORKER_SHARED_PREFETCH` (4, the bulk pool's value)
+change the pool.
+
+A and B only show something when a bulk backlog exists while the OTPs arrive: the API must
+accept bulk emails faster than the workers send them. `measure.py` prints that backlog
+("Bulk backlog when an OTP was queued"). On `runserver` (about 20 to 30 requests per second)
+that needs `FAKE_PROVIDER_LATENCY_MS=500`; at 100 ms the eight bulk processes keep up and no
+backlog forms.
+
+Run the API with `DB_CONN_MAX_AGE=0` when several runs follow each other on `runserver`:
+otherwise the threads of the earlier run keep their database connections for ten minutes and
+the next run fails with "too many clients already".
+
+Before any load, `locustfile.py` sends one probe email and stops unless a worker handled it
+with the fake provider, so a run can't reach a real provider by mistake. It also refuses any
+host that is not local.
+
+Limits found on 2026-12-13 (a laptop, `runserver`):
+
+- **`runserver` can't serve the tiers.** It starts a thread and a database connection per
+  request. At 500 users PostgreSQL ran out of connections (`max_connections` 100, "too many
+  clients already") and 67% of the requests failed; around 30 to 40 requests per second the
+  API's median latency was already above 1 s. Tiers 1 to 7 and scenario C need the API on
+  gunicorn in Docker (task 6.1). Scenarios 0, A and B measure the workers and run on
+  `runserver` with `--tier 0` and a few dozen users.
+- One Locust process, not `--master` / `--worker`: the request budget is counted in memory.
+- Stop Memurai (a Windows Redis service on 127.0.0.1:6379) first, or the API can reach a
+  different Redis than the workers.
 
 ## Phase 2 isolation check
 

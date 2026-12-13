@@ -17,6 +17,7 @@ import os
 
 from celery import Celery
 from celery.signals import task_postrun, task_prerun, worker_process_shutdown, worker_ready
+from django.db import close_old_connections
 
 from apps.core import logging as log_context
 from apps.core import metrics
@@ -33,6 +34,11 @@ app.autodiscover_tasks()
 task_prerun.connect(log_context.bind_task)
 task_postrun.connect(log_context.unbind_task)
 worker_process_shutdown.connect(metrics.process_exited)
+
+# A pool process keeps its database connection between tasks (CELERY_DB_REUSE_MAX). Like
+# Django does around a request, drop it first if it is broken or older than CONN_MAX_AGE, so
+# a PostgreSQL restart costs a reconnect and not a failed task.
+task_prerun.connect(close_old_connections)
 
 
 @worker_ready.connect

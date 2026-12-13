@@ -263,6 +263,12 @@ CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_SOFT_TIME_LIMIT = 25
 CELERY_TASK_TIME_LIMIT = 30
 
+# Without this, Celery closes the database connection before and after every task, so each
+# task reconnects to PostgreSQL. With it a pool process keeps its connection for this many
+# tasks. config/celery.py still drops a broken or too old connection before each task
+# (CONN_MAX_AGE, CONN_HEALTH_CHECKS). 0 turns reuse off.
+CELERY_DB_REUSE_MAX = config("CELERY_DB_REUSE_MAX", default=1000, cast=int)
+
 CELERY_TASK_QUEUES = routing.TASK_QUEUES
 CELERY_TASK_ROUTES = routing.TASK_ROUTES
 CELERY_TASK_DEFAULT_QUEUE = routing.BULK_QUEUE

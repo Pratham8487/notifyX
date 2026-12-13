@@ -4,6 +4,9 @@
 .venv/
 venv/
 env/
+# A virtual environment in a subfolder (for example notifyX/venv)
+**/.venv/
+**/venv/
 **/__pycache__/
 *.py[cod]
 .ruff_cache/
