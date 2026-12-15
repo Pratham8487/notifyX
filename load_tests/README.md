@@ -1,7 +1,8 @@
 # Load tests
 
 Locust scenarios for NotifyX ([phases.md](../documentation/phases.md), task 6.3). Scenarios
-0, A, B and C are in `locustfile.py`; the fault runs of D are still to come.
+0, A, B, C and D are in `locustfile.py`. The recorded runs are in
+[benchmarks.md](../documentation/benchmarks.md).
 
 Rules:
 
@@ -15,6 +16,7 @@ Rules:
 |---|---|
 | `setup_load_test.py` | Creates the client `load-test` and its template, writes a new API key to `load_tests/.api_key` (git-ignored, never printed) |
 | `locustfile.py` | Sends the load through the HTTP API and reports the API's latency |
+| `bench_stack.py` | Starts and stops the benchmark stack on 60% of the computer's cores; runs Locust in a container |
 | `measure.py` | Reads the run from the database afterwards: queue wait, delivery time, throughput, retries, dead letters, duplicates |
 
 Locust only sees the API's `202`. The email is sent later by a worker, so every run needs
@@ -40,6 +42,109 @@ python load_tests/measure.py --run <run id> --json
 docker compose up -d worker-otp worker-bulk outbox-relay beat
 ```
 
+For the tiers and scenario `c`, replace step 2 with the API on gunicorn in Docker (stop
+`runserver` first, both use port 8001):
+
+```powershell
+$env:THROTTLE_RATE_NOTIFICATIONS="6000000/min"; $env:THROTTLE_RATE_OTP_SEND="6000000/min"
+docker compose up -d --build api
+```
+
+`API_WORKERS` (4) and `API_THREADS` (4) set its size. It holds up to workers x threads
+database connections, next to those of the Celery pools: stay below PostgreSQL's
+`max_connections` (100).
+
+### The benchmark stack on 60% of the CPU (`bench_stack.py`)
+
+A load test must not take the whole computer. `bench_stack.py` counts the logical cores,
+gives the run 60% of them as hard Docker CPU limits and leaves the rest free. It is the
+normal way to start a benchmark; the manual commands further down are what it runs.
+
+```powershell
+python load_tests/bench_stack.py plan     # print the budget only
+python load_tests/bench_stack.py up       # compose PostgreSQL, migrations, fake provider, limits
+python load_tests/bench_stack.py locust -- --scenario c --tier 0 -u 40 -r 20 --only-summary
+python load_tests/bench_stack.py down     # back to the development stack
+```
+
+| 12 logical cores, 60% = 7.2 CPUs | CPUs |
+|---|---|
+| api (one gunicorn process per whole CPU, 2 threads each, no keep-alive) | 3.02 |
+| worker-bulk | 1.8 |
+| worker-otp | 0.58 |
+| postgres | 1.08 |
+| Locust (runs in a container) | 0.58 |
+
+Redis, the relay and beat have no limit; they use a few percent of one core. `--share 0.5`
+changes the 60%. On another machine the same shares apply to its own core count. The
+limit holds the containers; what Windows and other programs already use comes on top.
+`setup_load_test.py` and `measure.py` still run on the host, with the benchmark database's
+address (below).
+
+### Scenario D: fault runs
+
+One fault per run, injected by `bench_stack.py`. `measure.py` then shows what was retried
+and sent, what was dead-lettered or sent twice, and the publish delay (accepted until the
+task reached the broker; anything later than a second went through the outbox relay or the
+recovery task, not the fast path).
+
+| Fault | Start the stack with | Run Locust with |
+|---|---|---|
+| 20% of the send attempts fail | `up --transient-rate 0.2 --retry-backoff-max 30` | `locust -- --scenario d ...` |
+| Redis stopped for 30 s | `up --retry-backoff-max 30 --stale-queued 60` | `locust --fault redis --fault-for 30 -- --scenario d ...` |
+| Bulk worker killed, back after 10 s | the same | `locust --fault worker --fault-for 10 -- --scenario d ...` |
+
+```powershell
+python load_tests/bench_stack.py up --retry-backoff-max 30 --stale-queued 60
+python load_tests/bench_stack.py locust --fault redis --fault-after 20 --fault-for 30 -- --scenario d --tier 0 -u 40 -r 40 --only-summary
+python load_tests/measure.py --run <run id> --json
+```
+
+`--retry-backoff-max` and `--stale-queued` shorten the waits (defaults 600 s and 900 s), so
+a run ends in minutes. While Redis is down the API answers slowly (requests took up to 24 s
+in a trial) and a request can fail; that is part of the result. The fault always ends: the
+script starts the container again even if Locust stops early.
+
+### The benchmark database
+
+From a container, the PostgreSQL on the Windows host costs about 3 ms per round trip, and
+one API request makes 14. `docker-compose.bench.yml` moves the app containers to the
+compose `postgres` service (about 0.2 ms). It is a separate database with its own clients
+and keys, published on 127.0.0.1:5433. Use the same shell for the whole run:
+
+```powershell
+$env:COMPOSE_FILE="docker-compose.yml;docker-compose.bench.yml"
+$env:WORKER_EMAIL_PROVIDER="fake"; $env:FAKE_PROVIDER_LATENCY_MS="100"
+$env:THROTTLE_RATE_NOTIFICATIONS="6000000/min"; $env:THROTTLE_RATE_OTP_SEND="6000000/min"
+docker compose up -d postgres
+docker compose run --rm migrate
+docker compose up -d --build api worker-otp worker-bulk outbox-relay beat
+```
+
+The scripts that run on the host must reach the same database. In a second shell:
+
+```powershell
+$env:POSTGRES_HOST="127.0.0.1"; $env:POSTGRES_PORT="5433"
+python load_tests/setup_load_test.py        # the key now belongs to the benchmark database
+python load_tests/measure.py --run <run id>
+```
+
+Use `127.0.0.1`, not `localhost`: the port is published on IPv4 only, and with `localhost`
+the connection first waits about two minutes on IPv6.
+
+Back to development: a new shell (no `COMPOSE_FILE`), `docker compose up -d api worker-otp
+worker-bulk outbox-relay beat`, `docker stop notifyx-postgres-1`, and `setup_load_test.py`
+again if the development database needs a key.
+
+With `--tier 0`, give `-r` (users started per second) as well as `-u`: without it Locust
+starts one user per second and a short run never reaches its users.
+
+Where Windows Smart App Control blocks Locust's gevent DLL ("An Application Control policy
+has blocked this file"), Locust can't run natively. `bench_stack.py locust` runs it in a
+container instead (image `notifyx-locust:bench`, built once from `notifyx-app:dev` and
+`requirements/development.txt`), inside the api container's network, so the host is still
+`localhost`.
+
 Without `--headless` Locust serves its web UI on http://localhost:8089.
 
 | `--scenario` | Load | Ends when |
@@ -48,6 +153,7 @@ Without `--headless` Locust serves its web UI on http://localhost:8089.
 | `a` isolation | 10,000 bulk + 100 OTP requests, the OTPs spread evenly through the bulk | all were sent |
 | `b` control | the same as `a`, against a single shared worker pool | all were sent |
 | `c` API latency | bulk and OTP requests, 100:1 | the ramp and `--hold-seconds` are over |
+| `d` fault run | 3,000 bulk + 30 OTP requests while one fault is injected (below) | all were sent |
 
 | `--tier` | Users | | `--tier` | Users |
 |---|---|---|---|---|
@@ -101,7 +207,7 @@ Limits found on 2026-12-13 (a laptop, `runserver`):
   request. At 500 users PostgreSQL ran out of connections (`max_connections` 100, "too many
   clients already") and 67% of the requests failed; around 30 to 40 requests per second the
   API's median latency was already above 1 s. Tiers 1 to 7 and scenario C need the API on
-  gunicorn in Docker (task 6.1). Scenarios 0, A and B measure the workers and run on
+  gunicorn in Docker (the `api` service, above; not yet run under load). Scenarios 0, A and B measure the workers and run on
   `runserver` with `--tier 0` and a few dozen users.
 - One Locust process, not `--master` / `--worker`: the request budget is counted in memory.
 - Stop Memurai (a Windows Redis service on 127.0.0.1:6379) first, or the API can reach a
