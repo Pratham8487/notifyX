@@ -1,0 +1,81 @@
+# Benchmark stack (Phase 6.3): the app containers use the compose `postgres` service instead
+# of the PostgreSQL on the Windows host. From a container, the host's PostgreSQL costs about
+# 3 ms per round trip (Docker Desktop's path to the host); inside the compose network it is
+# about 0.2 ms, and one API request makes 14 of them (measured 2026-12-14, memory.md).
+#
+# It is an override of docker-compose.yml. Set it once per shell, then every command of the
+# run uses both files (PowerShell; the separator is ";" on Windows, ":" elsewhere):
+#   $env:COMPOSE_FILE="docker-compose.yml;docker-compose.bench.yml"
+#   docker compose up -d postgres
+#   docker compose run --rm migrate
+#   docker compose up -d api worker-otp worker-bulk outbox-relay beat
+# A new shell without COMPOSE_FILE is the development stack again (host PostgreSQL).
+#
+# The benchmark database is separate from the development one: its own volume
+# (postgres_data), its own clients and keys. It is published on 127.0.0.1:5433
+# (BENCH_POSTGRES_PORT), not 5432, so it runs next to a native PostgreSQL. The scripts that
+# run on the host reach it there (load_tests/README.md):
+#   $env:POSTGRES_HOST="127.0.0.1"; $env:POSTGRES_PORT="5433"
+
+# CPU limits: load_tests/bench_stack.py gives the run 60% of this computer's logical cores
+# and sets the BENCH_*_CPUS variables below (12 cores: 7.2 CPUs in all). Without that script
+# they are 0, which is no limit. Start the benchmark stack with it:
+#   python load_tests/bench_stack.py up
+x-bench-database: &bench-database
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+
+x-needs-postgres: &needs-postgres
+  postgres:
+    condition: service_healthy
+
+services:
+  postgres:
+    cpus: ${BENCH_POSTGRES_CPUS:-0}
+    ports: !override
+      - "127.0.0.1:${BENCH_POSTGRES_PORT:-5433}:5432"
+
+  # More processes and no keep-alive (measured 2026-12-14, memory.md): the API is CPU-bound,
+  # so processes raise its throughput and threads don't; and a kept-alive connection stays
+  # with the process that accepted it, so a load generator's connections spread unevenly.
+  # In production a reverse proxy in front does that balancing.
+  # Database connections: BENCH_API_WORKERS x BENCH_API_THREADS, as in development (16).
+  api:
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --config
+      - config/gunicorn.py
+      - --workers=${BENCH_API_WORKERS:-8}
+      - --threads=${BENCH_API_THREADS:-2}
+      - --keep-alive=0
+    cpus: ${BENCH_API_CPUS:-0}
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  worker-otp:
+    cpus: ${BENCH_WORKER_OTP_CPUS:-0}
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  worker-bulk:
+    cpus: ${BENCH_WORKER_BULK_CPUS:-0}
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  worker-shared:
+    cpus: ${BENCH_WORKER_SHARED_CPUS:-0}
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  outbox-relay:
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  beat:
+    environment: *bench-database
+    depends_on: *needs-postgres
+
+  migrate:
+    environment: *bench-database
+    depends_on: *needs-postgres

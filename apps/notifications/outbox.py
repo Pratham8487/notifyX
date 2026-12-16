@@ -30,6 +30,7 @@ from django.utils import timezone
 from kombu.exceptions import OperationalError as BrokerError
 
 from apps.core import metrics
+from apps.core import redis as core_redis
 from apps.core.redis import client_for
 from apps.notifications import routing
 from apps.notifications.enums import Kind, Status
@@ -84,11 +85,14 @@ def dispatch(event_id: int) -> bool:
     Meant for transaction.on_commit, so it never raises: any failure is logged and the relay
     publishes the event later (rules.md §5, §7.4). After a broker error this process skips the
     fast path for OUTBOX_FAST_PATH_PAUSE_SECONDS, so requests don't each wait for a broker
-    that is down. Returns True when the task was published by this call.
+    that is down; it also skips while another Redis use of this process found the broker's
+    server down (apps/core/redis.py). Returns True when the task was published by this call.
     Side effects: UPDATEs on the event and the notification, one broker publish, logs.
     """
     if time.monotonic() < _fast_path_paused_until:
         return False
+    if not core_redis.may_use(settings.CELERY_BROKER_URL):
+        return False  # the broker's server was unreachable a moment ago (rate limit, OTP store)
     try:
         return _dispatch(event_id)
     except Exception:  # logged with its traceback; the event stays for the relay
@@ -105,12 +109,14 @@ def _dispatch(event_id: int) -> bool:
         _publish(events[0])
     except BrokerError as exc:
         _fast_path_paused_until = time.monotonic() + settings.OUTBOX_FAST_PATH_PAUSE_SECONDS
+        core_redis.mark_down(settings.CELERY_BROKER_URL)
         _release([event_id], error=type(exc).__name__)
         logger.warning(
             "outbox_publish_failed",
             extra={"event_id": event_id, "error": type(exc).__name__, "path": "fast"},
         )
         return False
+    core_redis.mark_up(settings.CELERY_BROKER_URL)
     return True
 
 

@@ -39,6 +39,9 @@ CELERY_BROKER_URL = f"{TEST_REDIS_URL}/10"
 REDIS_CACHE_URL = f"{TEST_REDIS_URL}/11"  # Django cache and rate limits
 CACHES = {"default": {**CACHES["default"], "LOCATION": REDIS_CACHE_URL}}  # noqa: F405
 REDIS_OTP_URL = f"{TEST_REDIS_URL}/12"
+# No pause after a Redis failure: a test that simulates one must not make the next tests skip
+# Redis.
+REDIS_DOWN_PAUSE_SECONDS = 0
 
 # Never eager (rules.md §3.2).
 CELERY_TASK_ALWAYS_EAGER = False

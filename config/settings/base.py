@@ -341,6 +341,11 @@ REDIS_SOCKET_TIMEOUT_SECONDS = 2
 # low (redis-py's own default is 10) so a request fails fast with 503 while Redis is down.
 # Timeouts are never retried: the command may already have run (apps/core/redis.py).
 REDIS_RETRY_ATTEMPTS = config("REDIS_RETRY_ATTEMPTS", default=1, cast=int)
+# After a failed connection or a timeout, a process leaves that Redis server alone for this
+# long: the rate limiter allows, the OTP endpoints answer 503 at once, new emails wait for the
+# outbox relay. A background check ends the pause when Redis answers again. 0 turns the pause
+# off (apps/core/redis.py).
+REDIS_DOWN_PAUSE_SECONDS = config("REDIS_DOWN_PAUSE_SECONDS", default=5, cast=int)
 
 CACHES = {
     "default": {

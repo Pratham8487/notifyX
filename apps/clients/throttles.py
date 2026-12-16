@@ -11,19 +11,23 @@ request time per client (memory grows with the rate) and reads then writes it (p
 requests can slip past). The trade-off: up to twice the rate across a window boundary.
 
 If Redis db 1 is down, requests are allowed and a WARNING is logged: a rate limiter must not
-take the whole API down. The OTP endpoints answer 503 then anyway (their store is Redis), and
-OTP brute force is also capped per challenge and per recipient (apps/otp/store.py).
+take the whole API down. After such a failure this process doesn't ask Redis at all for
+REDIS_DOWN_PAUSE_SECONDS (apps/core/redis.py), so requests don't each wait for it; those
+requests are allowed without a log line. The OTP endpoints answer 503 then anyway (their
+store is Redis), and OTP brute force is also capped per challenge and per recipient
+(apps/otp/store.py).
 """
 
 import logging
 import time
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from redis.exceptions import RedisError
 from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle
 
-from apps.core.redis import cache_redis
+from apps.core.redis import RedisPaused, cache_redis, guard
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +77,13 @@ class ClientRateThrottle(BaseThrottle):
         window = int(now // period)
         key = f"{KEY_PREFIX}:{scope}:{client.pk}:{window}"
         try:
-            with cache_redis().pipeline(transaction=True) as pipe:
-                # The key outlives its window by a second, so a late request can't restart it.
-                count, _ = pipe.incr(key).expire(key, period + 1, nx=True).execute()
+            with guard(settings.REDIS_CACHE_URL):
+                with cache_redis().pipeline(transaction=True) as pipe:
+                    # The key outlives its window by a second, so a late request can't
+                    # restart it.
+                    count, _ = pipe.incr(key).expire(key, period + 1, nx=True).execute()
+        except RedisPaused:
+            return True  # Redis was down a moment ago; the failure itself was logged below
         except RedisError as exc:
             logger.warning(
                 "throttle_unavailable",

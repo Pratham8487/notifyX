@@ -1,12 +1,15 @@
 # Local development services.
 #   Background stack:      docker compose up -d --build worker-otp worker-bulk outbox-relay beat
+#   API on gunicorn:       docker compose up -d --build api      (http://localhost:8001)
 #   Databases only:        docker compose up -d postgres redis
 #   Mailpit inbox:         http://localhost:8025
+#   Benchmarks:            docker-compose.bench.yml (the app on the compose PostgreSQL)
 #   Monitoring (optional): docker compose --profile monitoring up -d
 #                          Grafana http://localhost:3030, Prometheus http://localhost:9090
-# Values come from .env in this folder. Phase 6 adds the api service.
+# Values come from .env in this folder.
 #
-# The four background services run the same image: rebuild all of them after a code change.
+# The api and the four background services run the same image: rebuild all of them after a
+# code change.
 #   worker-otp, worker-bulk   send the emails (Celery)
 #   outbox-relay              publishes tasks the API could not publish itself (Phase 4)
 #   beat                      schedules the maintenance tasks; exactly one instance (Phase 4)
@@ -22,7 +25,7 @@ x-worker: &worker
   build: .
   image: notifyx-app:dev
   env_file: .env
-  environment:
+  environment: &worker-environment
     DJANGO_SETTINGS_MODULE: config.settings.development
     # The development database is the PostgreSQL on the host (the API runs there
     # too). Phase 6 moves the whole stack to the postgres service.
@@ -76,6 +79,34 @@ x-worker: &worker
   restart: unless-stopped
 
 services:
+  # The HTTP API on gunicorn (Phase 6 task 6.1; config/gunicorn.py). Same image and .env as
+  # the workers. It takes the place of `python manage.py runserver 8001`: stop that first,
+  # both use host port 8001 (API_PORT), which is also where Prometheus looks for /metrics.
+  #   docker compose up -d --build api
+  # Local only. It uses the host's PostgreSQL like the workers and runs no migrations.
+  # Development settings without runserver: the admin's CSS and JS are not served.
+  api:
+    <<: *worker
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --config
+      - config/gunicorn.py
+      - --workers=${API_WORKERS:-4}
+      - --threads=${API_THREADS:-4}
+    environment:
+      <<: *worker-environment
+      # /metrics is a Django URL here, not a separate port.
+      METRICS_PORT: "0"
+      # Rate limits, overridable from the shell for a load test (load_tests/README.md).
+      THROTTLE_RATE_NOTIFICATIONS: ${THROTTLE_RATE_NOTIFICATIONS:-6000/min}
+      THROTTLE_RATE_OTP_SEND: ${THROTTLE_RATE_OTP_SEND:-600/min}
+    ports:
+      - "127.0.0.1:${API_PORT:-8001}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
   # OTP emails only. Prefetch 1: a worker never holds OTPs it can't start yet.
   worker-otp:
     <<: *worker
@@ -127,6 +158,15 @@ services:
       - --schedule
       - /tmp/celerybeat-schedule
       - --loglevel=INFO
+
+  # Applies the migrations once and exits (task 6.1): never on a container's start. Not part
+  # of `docker compose up`; run it by name:
+  #   docker compose run --rm migrate
+  migrate:
+    <<: *worker
+    profiles: ["migrate"]
+    command: ["python", "manage.py", "migrate", "--no-input"]
+    restart: "no"
 
   # ---- Benchmark control (Phase 6.3, scenario B). Never started by default. ----
 

@@ -19,6 +19,16 @@ repos:
         entry: python -m pre_commit_hooks.end_of_file_fixer
       - id: check-yaml
         entry: python -m pre_commit_hooks.check_yaml
+        exclude: ^docker-compose\.bench\.yml$
+      # docker-compose.bench.yml uses Compose's own YAML tag `!override`, which a plain YAML
+      # loader does not know ("could not determine a constructor for the tag"). --unsafe
+      # checks that file's syntax only, without building the objects. Every other YAML file
+      # keeps the strict check above.
+      - id: check-yaml
+        name: check yaml (compose override file, syntax only)
+        entry: python -m pre_commit_hooks.check_yaml
+        args: [--unsafe]
+        files: ^docker-compose\.bench\.yml$
       - id: check-toml
         entry: python -m pre_commit_hooks.check_toml
       - id: check-merge-conflict

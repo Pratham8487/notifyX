@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Purpose** | Living record of NotifyX's current state, decisions and work history |
-| **Last updated** | 2026-12-11 |
-| **Last repository scan** | 2026-12-11 (start of the "how to generate the Authorization API key" question: no manual file changes, only `.ruff_cache/` files were newer; answered from `create_api_client` and the admin rotate action, no code changed; follow-up the same day: the user's `create_api_client demo-shop` gave "already exists", so the dev DB already has a client `demo-shop`; scan again found no manual changes; second follow-up: why the `create_api_client` command exists and where such a command is used, explanation only, scan clean; third follow-up: lost key (no recovery, rotate in the admin) and where the command's code lives, explanation only, scan clean; fourth follow-up: line-by-line explanation of the `APIClient` model, explanation only, scan clean; fifth follow-up: what is left in Phases 5 and 6 besides production work, answered from phases.md, scan clean; sixth follow-up: steps to open the Grafana dashboard; `docker ps` showed Docker Desktop was not running at that moment, nothing started by the assistant, scan clean; seventh follow-up: Grafana login refused after the user set `GRAFANA_ADMIN_PASSWORD` in `.env`; cause explained: the `notifyx-grafana-1` container and its `grafana_data` volume date from 2026-12-10, and Grafana takes the admin password from the environment only when its database is first created; nothing changed by the assistant, scan clean; eighth follow-up: the user said the API runs on port 8001; checked: `docker/prometheus/prometheus.yml` already targets `host.docker.internal:8001`, all 5 Prometheus targets `up`, `/metrics` on 8001 answers 200; the assistant's earlier chat step that said port 8000 was wrong; scan clean; ninth follow-up: the user logged in to Grafana with the default password and set a new one; next steps given (open "NotifyX Overview" in the folder NotifyX, send traffic, look at the 12 panels); the dashboard itself is still not confirmed by the user; scan clean; later the same day Phase 5 was marked done (work log); last scan of the day: the "explain Redis in this project" question, explanation only, no manual changes; then the "explain Celery in this project" question, explanation only, scan clean; then the "explain the outbox" question, explanation only, scan clean; then the "explain dead letters" question, explanation only, scan clean; then the chat was written to a markdown file in the user's Downloads folder (outside the repo, from a session export), scan clean) |
+| **Last updated** | 2026-12-16 |
+| **Last repository scan** | 2026-12-11 (start of the "how to generate the Authorization API key" question: no manual file changes, only `.ruff_cache/` files were newer; answered from `create_api_client` and the admin rotate action, no code changed; follow-up the same day: the user's `create_api_client demo-shop` gave "already exists", so the dev DB already has a client `demo-shop`; scan again found no manual changes; second follow-up: why the `create_api_client` command exists and where such a command is used, explanation only, scan clean; third follow-up: lost key (no recovery, rotate in the admin) and where the command's code lives, explanation only, scan clean; fourth follow-up: line-by-line explanation of the `APIClient` model, explanation only, scan clean; fifth follow-up: what is left in Phases 5 and 6 besides production work, answered from phases.md, scan clean; sixth follow-up: steps to open the Grafana dashboard; `docker ps` showed Docker Desktop was not running at that moment, nothing started by the assistant, scan clean; seventh follow-up: Grafana login refused after the user set `GRAFANA_ADMIN_PASSWORD` in `.env`; cause explained: the `notifyx-grafana-1` container and its `grafana_data` volume date from 2026-12-10, and Grafana takes the admin password from the environment only when its database is first created; nothing changed by the assistant, scan clean; eighth follow-up: the user said the API runs on port 8001; checked: `docker/prometheus/prometheus.yml` already targets `host.docker.internal:8001`, all 5 Prometheus targets `up`, `/metrics` on 8001 answers 200; the assistant's earlier chat step that said port 8000 was wrong; scan clean; ninth follow-up: the user logged in to Grafana with the default password and set a new one; next steps given (open "NotifyX Overview" in the folder NotifyX, send traffic, look at the 12 panels); the dashboard itself is still not confirmed by the user; scan clean; later the same day Phase 5 was marked done (work log); last scan of the day: the "explain Redis in this project" question, explanation only, no manual changes; then the "explain Celery in this project" question, explanation only, scan clean; then the "explain the outbox" question, explanation only, scan clean; then the "explain dead letters" question, explanation only, scan clean; then the chat was written to a markdown file in the user's Downloads folder (outside the repo, from a session export), scan clean); 2026-12-14: the "what is remaining in Phase 6.3" question, answered from phases.md, next steps item 3d, `load_tests/` and the missing `documentation/benchmarks.md`; no file newer than memory.md, nothing else changed; same day, the gunicorn image request: scan clean before the work, Docker Desktop was not running and was started by the assistant; then the scenario C trial on gunicorn: scan clean, only `load_tests/.api_key` (git-ignored) is new afterwards; then the "where do the 130 ms go" investigation: scan clean, no repo file changed except this one; then the move of the benchmarks to the compose PostgreSQL: scan clean before the work; then the re-measurement on a quiet machine: scan clean, no repo file changed except this one; then the benchmark defaults and the 60% CPU launcher: scan clean before the work; then the formal runs and benchmarks.md: the scan before them found only the assistant's own files of this session; later scans the same day: only the assistant's own files; 2026-12-15, the scenario D runs: scan clean, Docker Desktop was not running and was started by the assistant; then the "explain the Redis outage wait" question: scan clean; then "why the pause in all three places" and "can the pause get stuck forever", explanations only, scans clean; then the pause fix: the scan found CRLF line endings in every file and four files with the time 12:18 that the assistant had not edited (work log); 2026-12-16: the "what real-world problem does NotifyX solve" question, answered from prd.md §1 and §2, explanation only, scan clean; follow-up the same day: the same answer in a Problem, How it works, Challenge, What you did, Result format, results quoted from benchmarks.md §1, explanation only, scan clean; later the same day, the background check for Redis: scan clean, Docker Desktop not running and started by the assistant; then "how much of 6.3 is left", answered from phases.md and benchmarks.md §7, scan clean; then the pre-commit YAML fix: scan clean) |
 | **Update rule** | After every request: [rules.md §2.6](rules.md#26-project-memory-documentationmemorymd) |
 | **Related docs** | [prd.md](prd.md) · [architecture.md](architecture.md) · [rules.md](rules.md) · [phases.md](phases.md) · [NotifyX_Project_Overview.md](NotifyX_Project_Overview.md) |
 
@@ -35,10 +35,11 @@ notifyX/                              # repository root (contains .git)
 ├── .pre-commit-config.yaml           # pre-commit-hooks v6.0.0 + ruff-pre-commit v0.17.6
 ├── .venv/                            # Python 3.14.5 virtualenv (gitignored)
 ├── docker-compose.yml                # postgres:17, redis:7.4 (runs docker/redis/redis.conf since 2.1), axllent/mailpit:v1.33.1; 2.4: x-worker anchor + worker-otp, worker-bulk (env_file .env, overrides POSTGRES_HOST=host.docker.internal, CELERY_BROKER_URL=redis://redis:6379/0, SMTP to mailpit with empty SMTP_USER/SMTP_PASSWORD, stop_grace_period 40s); 2.5: EMAIL_PROVIDER from WORKER_EMAIL_PROVIDER (default smtp), FAKE_PROVIDER_LATENCY_MS; Phase 3: workers get REDIS_CACHE_URL and REDIS_OTP_URL on the redis service; 2026-12-10: worker SMTP values from WORKER_SMTP_* (default Mailpit); Phase 4: services outbox-relay (manage.py run_outbox_relay) and beat (schedule file in /tmp) on the same anchor; FAKE_PROVIDER_TRANSIENT_RATE/PERMANENT_RATE/MODE, FAKE_PROVIDER_RECORD_IN_REDIS=True, RETRY_BACKOFF_MAX_SECONDS and STALE_QUEUED_SECONDS passed to the containers
+├── docker-compose.bench.yml          # 2026-12-14: override for benchmarks; api, workers, relay, beat and migrate use the compose postgres (POSTGRES_HOST postgres, port 5432), which is published on 127.0.0.1:5433 (BENCH_POSTGRES_PORT); used through COMPOSE_FILE
 ├── docker/prometheus/prometheus.yml  # Phase 5: scrape jobs api (host.docker.internal:8001; the API runs with `python manage.py runserver 8001`; this line said 8000 until it was corrected on 2026-12-11), worker-otp, worker-bulk, outbox-relay (9100), celery-exporter (9808)
 ├── docker/grafana/provisioning/      # Phase 5: datasources/prometheus.yml, dashboards/dashboards.yml, dashboards/notifyx-overview.json (12 panels)
 ├── docker/redis/redis.conf           # task 2.1: maxmemory-policy noeviction, appendonly yes, appendfsync everysec, dir /data
-├── Dockerfile                        # task 2.4: python:3.14-slim (3.14.10), requirements/production.txt, non-root user notifyx; dev worker image notifyx-app:dev
+├── Dockerfile                        # task 6.1 (2026-12-14): two stages on python:3.14-slim (3.14.11), packages in /opt/venv, non-root user notifyx, default command gunicorn (config/gunicorn.py); image notifyx-app:dev, used by the api and the workers
 ├── .dockerignore                     # task 2.4: .env, .git, .venv, caches, documentation/, tests/, load_tests/ stay out of the image
 ├── manage.py                         # default config.settings.development
 ├── pytest.ini                        # config.settings.test, strict markers, layer markers
@@ -49,13 +50,15 @@ notifyX/                              # repository root (contains .git)
 │   ├── architecture.md
 │   ├── rules.md
 │   ├── phases.md
+│   ├── benchmarks.md                 # 2026-12-14: recorded runs of scenarios 0, A, B, C under the 60% CPU cap, A and B also with a backlog (500 ms), scenario D (2026-12-15)
 │   └── memory.md                     # this file
 ├── requirements/
 │   ├── base.txt                      # runtime, exact pins, no channels; + Jinja2 3.1.6, MarkupSafe 3.0.4 (task 1.5); + django-filter 26.2 (task 1.6); + drf-spectacular 0.30.0 and its deps, PyYAML moved here (task 1.8); packaging 26.3 moved here (task 2.4, kombu's redis extra); + cryptography 51.0.1, cffi 2.1.1, pycparser 3.12 (Phase 3, user-approved). boto3 and its four packages were added and removed again on 2026-12-10; + structlog 26.1.0, prometheus_client 0.26.0, django-prometheus 2.5.0 (Phase 5, user-approved)
 │   ├── development.txt               # -r base + ruff, pre-commit, pytest, pytest-django, pytest-cov, pytest-mock, factory-boy (+ pinned deps)
-│   └── production.txt                # -r base (gunicorn in Phase 6)
+│   └── production.txt                # -r base + gunicorn 27.0.1 (2026-12-14)
 ├── config/
 │   ├── __init__.py                   # exposes celery_app (task 2.1)
+│   ├── gunicorn.py                   # task 6.1 (2026-12-14): bind 0.0.0.0:8000, gthread, 4 workers x 4 threads, timeout 30 s, worker_tmp_dir /dev/shm, no access log, child_exit marks the process dead for prometheus_client
 │   ├── celery.py                     # task 2.1: Celery("notifyx"), CELERY_* settings, autodiscover; defaults to production settings
 │   ├── urls.py                       # admin/, api/v1/notifications/, api/v1/ → email_templates router (templates/), api/schema/, api/docs/; handler404/handler500; api/v1/otp/ (Phase 3)
 │   ├── wsgi.py · asgi.py             # default config.settings.production
@@ -94,7 +97,7 @@ notifyX/                              # repository root (contains .git)
 │   │   ├── parsers.py                # SafeJSONParser: DRF JSONParser + 32-level nesting limit (deep JSON was a 500)
 │   │   ├── views.py                  # not_found / server_error (JSON envelope)
 │   │   ├── crypto.py                 # Phase 3: hmac_sha256_hex, constant_time_equals, recipient_hash (32 hex), encrypt/decrypt (Fernet, OTP_ENCRYPTION_KEY), DecryptionError
-│   │   ├── redis.py                  # Phase 3: otp_redis() db 2, cache_redis() db 1, client_for(url) cached; 2 s timeouts, REDIS_RETRY_ATTEMPTS on connection errors only
+│   │   ├── redis.py                  # Phase 3: otp_redis() db 2, cache_redis() db 1, client_for(url) cached; 2 s timeouts, REDIS_RETRY_ATTEMPTS on connection errors only; 2026-12-15: may_use, mark_down, mark_up, guard, RedisPaused (pause of REDIS_DOWN_PAUSE_SECONDS per process and server after a failure); 2026-12-16: a background thread pings the paused server once per pause, no request tries it
 │   │   ├── metrics.py                # Phase 5: notifyx_* counters, histograms and outbox gauges; recording functions; exposition_registry (multiprocess aware), start_metrics_server, process_exited
 │   │   └── logging.py                # Phase 5: structlog (build_formatter, redact, configure_structlog, bind_request/bind_client/bind_task). Before Phase 5: KeyValueFormatter (message + extras as key=value, line breaks escaped); interim until structlog (Phase 5); Phase 3: RedactSecretsFilter
 │   ├── otp/                          # Phase 3 (startapp); name apps.otp, label otp; no tables
@@ -143,6 +146,7 @@ notifyX/                              # repository root (contains .git)
 │   ├── integration/                  # test_template_versions.py (concurrent PUTs), test_notification_transitions.py (8 concurrent claims, one wins); transaction=True
 │   └── reliability/ · e2e/           # __init__.py only
 ├── load_tests/README.md              # Locust arrives in Phase 6; how to run the isolation check
+├── load_tests/bench_stack.py         # 2026-12-14: plan / up / locust / down; gives a benchmark run 60% of the logical cores as Docker CPU limits (api 42%, worker-bulk 25%, postgres 15%, worker-otp 8%, Locust 8% of the budget), one gunicorn process per whole API CPU; runs Locust in a container (image notifyx-locust:bench)
 ├── load_tests/reliability_check.py   # Phase 4: run / report / idempotency; counts statuses, attempts, dead letters and duplicate fake sends; refuses unless DEBUG and unless a worker answered with the fake provider
 ├── load_tests/isolation_check.py     # task 2.5: 1,000 bulk + 10 OTP-kind emails on the dev stack, prints OTP queue wait and the bulk backlog; DEBUG only; Phase 3: the OTPs are real (send_otp), not rows written directly
 └── .env                              # created by the user from .env.example (gitignored; never read)
@@ -417,7 +421,7 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 1a. ~~Commit task 1.7~~ done by the user 2026-12-04 (`0ccb72b`, pre-commit hooks passed).
 2. ~~Task 1.7~~ done 2026-12-04: providers (`EmailProvider`, `ConsoleProvider`, `SMTPProvider`, `FakeProvider`, `registry.get_provider()`), the `fake_provider` fixture, and a synchronous `deliver()` that walks `PENDING → QUEUED → PROCESSING → SENT`/`FAILED` through `transition()` (item 12). The plan was explained on 2026-11-26; its decisions (items 23–28) were approved on 2026-12-04. Start when the user says so.
 3. ~~Phase 2 ✅ done 2026-12-08; Phase 3 when the user says so.~~ **Phase 3 ✅ done 2026-12-09** (items 45 to 47 answered the same day). Next: the user commits Phase 3; then Phase 4 (reliability: outbox, retries, dead letters, stale-lease recovery) when the user says so. Its first ask-first items will be listed before any code.
-3d. **Phase 6.3 started 2026-12-13** (user: 6.3 first, then 6.4; "Locust shuru karo"). Built: `locust==2.48.0` and its pins in `requirements/development.txt`; `load_tests/setup_load_test.py`, `locustfile.py` (scenarios 0, a, b, c; user tiers 1 to 7 asked by the user: 0-500, 500-1000, 1000-2000, 2000-3000, 3000-5000, 5000-7500, 7500-10000; a fake-provider probe before any load) and `measure.py`; `load_tests/README.md`. Trial runs only, noted, not claimed: scenario 0 (100 OTP, 10 users) 0 failed, OTP queue wait p50 21 ms and p95 906 ms; scenario a cut to 1,000 bulk + 10 OTP (50 users) 0 failed, 0 duplicates. Found: `runserver` can't serve the tiers (500 users exhausted PostgreSQL's 100 connections, 67% of requests failed), so tiers and scenario c need the API on gunicorn (6.1). **Scenario b setup, same day:** `worker-shared` in `docker-compose.yml` (profile `shared-pool`; 12 processes on `otp,bulk,maintenance`, prefetch 4). Trial, noted, not claimed: 800 bulk + 20 OTP, 50 users, fake provider at 500 ms, API on `runserver` with `DB_CONN_MAX_AGE=0`, two runs each, 0 failed and 0 duplicates in all four, bulk backlog median about 300 when an OTP was queued. OTP queue wait p50 / p95: dedicated 1388 / 3701 ms and 731 / 2647 ms; shared 6045 / 8645 ms and 3714 / 6025 ms. Bulk sent per second: dedicated 10.3 and 11.6; shared 13.0 and 14.6 (12 processes instead of 8). The dedicated OTP wait is still above the 1 s target here because the laptop is saturated (API median about 1.8 s) and "queue wait" starts before the API's publish; with the API unloaded the same setup gave p50 23 ms. An earlier shared run on an API that kept its connections failed 10.6% of its requests ("too many clients already") and is not counted. Still to do in 6.3: scenario d, the formal runs (3 per scenario) and `documentation/benchmarks.md`. Open question to the user: keep Locust's pins in `development.txt` or move them to a `requirements/loadtest.txt`. phases.md 6.3 is not yet updated for the tiers.
+3d. **Phase 6.3 started 2026-12-13** (user: 6.3 first, then 6.4; "Locust shuru karo"). Built: `locust==2.48.0` and its pins in `requirements/development.txt`; `load_tests/setup_load_test.py`, `locustfile.py` (scenarios 0, a, b, c; user tiers 1 to 7 asked by the user: 0-500, 500-1000, 1000-2000, 2000-3000, 3000-5000, 5000-7500, 7500-10000; a fake-provider probe before any load) and `measure.py`; `load_tests/README.md`. Trial runs only, noted, not claimed: scenario 0 (100 OTP, 10 users) 0 failed, OTP queue wait p50 21 ms and p95 906 ms; scenario a cut to 1,000 bulk + 10 OTP (50 users) 0 failed, 0 duplicates. Found: `runserver` can't serve the tiers (500 users exhausted PostgreSQL's 100 connections, 67% of requests failed), so tiers and scenario c need the API on gunicorn (6.1). **Scenario b setup, same day:** `worker-shared` in `docker-compose.yml` (profile `shared-pool`; 12 processes on `otp,bulk,maintenance`, prefetch 4). Trial, noted, not claimed: 800 bulk + 20 OTP, 50 users, fake provider at 500 ms, API on `runserver` with `DB_CONN_MAX_AGE=0`, two runs each, 0 failed and 0 duplicates in all four, bulk backlog median about 300 when an OTP was queued. OTP queue wait p50 / p95: dedicated 1388 / 3701 ms and 731 / 2647 ms; shared 6045 / 8645 ms and 3714 / 6025 ms. Bulk sent per second: dedicated 10.3 and 11.6; shared 13.0 and 14.6 (12 processes instead of 8). The dedicated OTP wait is still above the 1 s target here because the laptop is saturated (API median about 1.8 s) and "queue wait" starts before the API's publish; with the API unloaded the same setup gave p50 23 ms. An earlier shared run on an API that kept its connections failed 10.6% of its requests ("too many clients already") and is not counted. Still to do in 6.3: scenario d, the formal runs (3 per scenario) and `documentation/benchmarks.md`. Open question to the user: keep Locust's pins in `development.txt` or move them to a `requirements/loadtest.txt`. phases.md 6.3 is not yet updated for the tiers. **2026-12-14:** the gunicorn image and the compose `api` service exist (work log), so the tiers and scenario c are no longer blocked; they have not been run on it yet, except the two scenario c trials of 2026-12-14 (work log). New open point: the API's latency is about 130 ms per request even without load, which caps 4 x 4 threads near 82 requests/s. Cause found the same day (work log): 14 SQL statements per request, each about 3 ms slower from a container to the host's PostgreSQL than inside the Docker network. `docker-compose.bench.yml` now moves the benchmarks to the compose PostgreSQL: one request alone fell from 112 to 37 ms, but the throughput under 100 users stayed near 75 to 78 requests/s; that limit was explained the same day on a quiet machine (work log): the API is CPU-bound at about 80 requests/s on 4 gunicorn processes, and Locust's keep-alive connections spread unevenly over the processes.
 3c. **Phase 5 ✅ done 2026-12-11** (built 2026-12-10; the user confirmed the Grafana dashboard). Still open: confirmation of items 69 to 71 and 73; the user commits Phases 3, 4 and 5. Next: Phase 6 (production readiness) when the user says so; its ask-first items are listed before any code.
 3b. **Phase 4 built and accepted 2026-12-10.** Next: the user commits Phases 3 and 4; the manual SES send when AWS is available; then Phase 5 (monitoring and tracking: structlog, Prometheus metrics, SES/SNS webhooks, analytics) when the user says so. Phase 5's webhooks are SES-based, so with Gmail SMTP there is no `DELIVERED`/`BOUNCED` status until SES is in use.
 3a. ~~1.8 and the Phase 1 acceptance run~~ done 2026-12-04; Phase 2 done 2026-12-08 (item 3).
@@ -426,6 +430,363 @@ The user asked (2026-11-20) for an explanation of the notification model and an 
 ## 6. Work log
 
 Newest first. Changes found by the repository scan are marked **Manual change (detected by scan)**.
+
+### 2026-12-15: Phase 6.4 part B, README.md
+
+**Asked:** "Pehle README (B)" (README before the schema polish).
+
+**Scan:** no file newer than memory.md; nothing changed by hand.
+
+**Changes**
+- New `README.md` at the repository root: overview, features, mermaid architecture diagram, quick start on Docker Compose (`.env`, `postgres redis mailpit`, the `migrate` profile, `api` + workers + relay + beat, `create_api_client` through `docker compose run`), API usage with curl (templates, notifications with `Idempotency-Key`, status, OTP send and verify, analytics, error envelope), design decisions, measured results and NFR verdicts copied from benchmarks.md §1, a claim → evidence table, "Not built yet", docs index.
+- phases.md 6.4: README line gets a note; not ticked, waiting for the user's review.
+
+**Defaults taken (the three open questions were not answered):** SES shown as "deferred"; health endpoints not documented, only listed as open; API docs and `/metrics` described as open on the local stack, production exposure "to be decided".
+
+**Checked:** every relative link and anchor in the README resolves (throwaway script, deleted); no em-dash; `docker compose config --services` lists every service the README names. Not checked: the quick start end to end on a clean machine (Phase 6 acceptance 1, needs 6.1).
+
+**Open:** user review of the README; part A (schema polish); the three decisions above.
+
+### 2026-12-15: Phase 6.4 implementation plan (plan only, no code changed)
+
+**Asked:** "phase 6.4 ke liye saare implementation plan dijiye".
+
+**Scan:** no file newer than memory.md; nothing changed by hand.
+
+**Found (current state of the API docs):**
+- `manage.py spectacular --validate` gives 0 warnings; 7 paths documented.
+- Only success responses are documented (200, 201, 202). No 400, 401, 404, 409, 422, 429 or 503, and no error envelope component.
+- No request or response examples anywhere.
+- Auth scheme `ApiKeyAuth` exists (`apps/clients/schema.py`); SPECTACULAR_SETTINGS has only a short description.
+- Some schema descriptions still mention "architecture.md §10" and "Phase 3" (item 44).
+- No `README.md` in the repository.
+
+**Plan given in chat (nothing built yet):**
+- A: schema polish. Shared error envelope serializer and per-endpoint error responses; examples for every endpoint; descriptions without doc or phase references; auth scheme text; tags with descriptions; check with `spectacular --fail-on-warn --validate`.
+- B: `README.md` at the repository root. Overview, mermaid architecture diagram, quick start, API usage with curl, design decisions, measured results that link to benchmarks.md or a phase acceptance check (rules §12, Phase 6 acceptance 5).
+- Open decisions asked: docs exposure in production (`/api/docs/` open since 1.8), README claims for SES (deferred) and the missed NFR-P1 and NFR-P4, health endpoints in the README before 6.2 exists.
+
+### 2026-12-16: Commit blocked by `check-yaml` on `docker-compose.bench.yml`; hook split
+
+**Asked:** the user's `git commit` failed (pasted output and a screenshot: 19 files staged) and `git push` said "Everything up-to-date".
+
+**Cause:** the pre-commit hook `check-yaml` loads YAML with a plain loader, which does not know Compose's tag `!override` (`docker-compose.bench.yml` line 35, `ports: !override`): "could not determine a constructor for the tag '!override'". The hook failed, so no commit was made, so there was nothing to push.
+
+**Changed:** `.pre-commit-config.yaml`: the existing `check-yaml` hook now excludes `docker-compose.bench.yml`; a second `check-yaml` entry with `--unsafe` (syntax only) covers just that file. Every other YAML file keeps the strict check. `--no-verify` was not used or suggested (rules.md §2.4). The `!override` tag stays: without it the benchmark PostgreSQL would also publish port 5432 and clash with the native service.
+
+**Ran:** the hook's own module from pre-commit's environment (no git): the result is in the chat reply of this request; `docker compose -f docker-compose.yml -f docker-compose.bench.yml config -q` exit 0. The assistant ran no git command; the user commits again (`git add .pre-commit-config.yaml`, then the commit).
+
+### 2026-12-16: The check for "is Redis back" moved to a background thread
+
+**Asked:** "Haan, karo": make the request that tried Redis after every pause (about 12 s) short as well.
+
+**Changed (`apps/core/redis.py` only, plus wording in `config/settings/base.py`, `.env.example`, architecture.md §13):**
+- `may_use()` never lets a caller try a paused server any more. When the pause has passed it renews it and starts one daemon thread (`redis-down-check`) per server, which sends one PING on a connection of its own (`_answers()`, 2 s socket timeouts). An answer ends the pause (`mark_up`); no answer changes nothing and the next check starts after the renewed pause. Never two checks for one server at once; a check that crashes frees its slot.
+- "No answer" is what `guard()` already treats as down: redis-py's `ConnectionError` (which includes a refused login and a server still loading) and `TimeoutError`.
+- `mark_down()` does nothing when `REDIS_DOWN_PAUSE_SECONDS` is 0 (off; the test settings).
+- Chosen instead of a time limit on the name lookup inside the request: the lookup can't be bounded from outside redis-py, a thread can simply wait for it.
+
+**Tests (temporary, rules.md golden rule 8):** `tests/unit/test_tmp_redis_pause.py`, 19 tests: no request tries after the pause, one background check per pause; an answered check ends the pause; 50 unanswered checks in a row, then found again at once; a hanging check never starts a second; a crashing check frees the slot; a real thread ends the pause; which errors count as "no answer"; per server, not per database; 0 turns it off; `guard` and the three users (rate limiter asks Redis once in six requests across a pause, OTP store, outbox fast path). One expectation of the assistant's was wrong at first (redis-py's `AuthenticationError` is a `ConnectionError`); the docstring and the test were corrected. Result with the kept suite: `631 passed in 27.07s`. File deleted. `ruff check .`, `ruff format --check .`, `manage.py check` clean.
+
+**Measured (throwaway API container and Redis, one process, one request every 0.5 s; removed afterwards):** Redis stopped for 36 s: 47 requests, 1 slower than 1 s (the first, 11.75 s, `202` `PENDING`), the other 46 in 0.01 to 0.04 s (emails `202` `PENDING`, OTPs `503`). Redis started again: the first request, about 1 s later, was `202` `QUEUED` in 0.05 s; 26 requests, none slow, every OTP `202`. Before any pause every request took 16 to 26 s; with the first version of the pause one request per 5 s took about 12 s.
+
+**Left as it is:** image `notifyx-app:dev` rebuilt, the five development containers recreated on it; Docker Desktop was started by the assistant; `notifyx-postgres-1` stopped.
+
+**Not done / limits:**
+- The first request of each process that meets the outage still waits about 12 s (two name lookups in the rate limiter). With 8 gunicorn processes that is up to 8 slow requests per outage.
+- After Redis is back, a process notices within about one pause (5 s) plus the check; until then its OTP requests still answer `503` and its emails wait for the relay. The exact time was not measured (one observation: normal after about 1 s).
+- Not measured under Locust; scenario D's Redis runs not repeated; "Redis refuses connections" still not run.
+- About 150 notifications of the runs `redisprobe`, `redispause` and `redispause2` stay `PENDING` or `QUEUED` in the benchmark database.
+
+### 2026-12-15: Pause after a Redis failure (`REDIS_DOWN_PAUSE_SECONDS`), all three uses
+
+**Asked:** why the pause is needed in all three places, whether it can get stuck forever (both explained), then "Haan, teeno jagah pause laga do". The rate limiter and the OTP store are ask-first code; this is the user's go-ahead.
+
+**Manual change (detected by scan):** some files now have Windows line endings (CRLF) although the assistant wrote them with LF: counted byte by byte, `documentation/memory.md`, `documentation/phases.md`, `docker-compose.yml`, `requirements/production.txt`, `load_tests/locustfile.py`, `load_tests/measure.py` and `apps/core/redis.py` are CRLF; `documentation/benchmarks.md`, `load_tests/bench_stack.py` and `manage.py` are LF. `load_tests/locustfile.py`, `load_tests/measure.py`, `requirements/production.txt` and this file carry the time 12:18 on 2026-12-15 without an edit by the assistant at that time. Most likely a git operation by the user (the assistant runs no git). Content unchanged as far as checked. The assistant's scripts now keep a file's line endings. The computer restarted at 12:19:14 on 2026-12-15, in the middle of the first measurement; Docker Desktop was started again by the assistant.
+
+**Changed:**
+- `apps/core/redis.py`: `may_use(url)`, `mark_down(url)`, `mark_up(url)`, the context manager `guard(url)` and `RedisPaused` (a `redis.ConnectionError`). State per process and per server (host, port), so the three databases share it. The pause is a `time.monotonic()` value, never a flag; when it has passed, exactly one caller tries Redis, and if that caller never reports, the entry just runs out again.
+- `apps/clients/throttles.py`: the Redis round trip runs in `guard(REDIS_CACHE_URL)`; during the pause the request is allowed without a call and without a log line (the failure that started the pause is logged as before). Rate limiting was already off while Redis is down; that is unchanged.
+- `apps/otp/store.py`: `_errors_as_unavailable()` (every Redis call of the module) runs in `guard(REDIS_OTP_URL)`: `ServiceUnavailable` (503) at once during the pause. This also applies in the OTP worker.
+- `apps/notifications/outbox.py`: `dispatch()` skips the fast path while `may_use(CELERY_BROKER_URL)` is false, marks the server down on a broker error and up after a publish. The relay is unchanged. `OUTBOX_FAST_PATH_PAUSE_SECONDS` stays.
+- Settings: `REDIS_DOWN_PAUSE_SECONDS` (default 5, `0` = off) in `config/settings/base.py`, `.env.example`, architecture.md §13; `0` in `config/settings/test.py`, so a test that simulates a failure does not make later tests skip Redis.
+- Image `notifyx-app:dev` rebuilt; the five development containers recreated on it.
+
+**Tests (temporary, rules.md golden rule 8):** `tests/unit/test_tmp_redis_pause.py`, 16 tests: the pause ends by time; only one caller tries after it; 50 pauses in a row without any report never get stuck; a failed try renews it; state per server, not per database; `0` turns it off; `guard` starts the pause on `ConnectionError` and `TimeoutError`, not on `ResponseError`; the rate limiter asks Redis once and then allows without asking (one WARNING, not three); the OTP store answers `ServiceUnavailable` without a call; the outbox fast path skips. Result: 16 passed; with the kept suite `628 passed in 25.96s`. File deleted. `ruff check .`, `ruff format --check .` and `manage.py check` clean.
+
+**Measured (throwaway API container with its own throwaway Redis, one process, one request every 0.5 s; removed afterwards):**
+- Redis stopped: the first request 12.22 s (`202`, `PENDING`), then nine requests in 0.01 to 0.05 s (emails `202` `PENDING`, OTPs `503 service_unavailable`); after the 5 s pause one request 11.84 s, then fast again.
+- Redis started again: the first request 0.18 s, every email `202` `QUEUED` and every OTP `202` from the first request on.
+- Before the change every request took 16 to 26 s (entry below).
+
+**Not done / limits:**
+- One request per pause and process still waits about 12 s (the name lookup, twice, because of `REDIS_RETRY_ATTEMPTS` = 1). Bounding the lookup itself is open.
+- Measured with one process and one request at a time, not under Locust; scenario D's Redis runs were not repeated.
+- The case "Redis refuses connections" was still not run.
+- About 80 notifications of the runs `redispause` and `redisprobe` stay `PENDING` or `QUEUED` in the benchmark database.
+- The pause is not yet described in architecture.md §8 beyond the settings table.
+
+### 2026-12-15: Why requests hang while Redis is stopped (investigation, no code changed)
+
+**Asked:** explain exactly what happens when Redis is down and the API does not fail fast.
+
+**How:** a throwaway API container (`docker compose run` on the benchmark files, benchmark database) pointed at its own throwaway Redis container (`nx-redis-probe`), so the development Redis was never touched. One Python process timed each step with Redis up, then again after `docker stop` of the probe. Both containers and the script removed; `notifyx-postgres-1` stopped again. 16 notifications of the run `redisprobe` stay `QUEUED` or `PENDING` in the benchmark database (their tasks went to the removed Redis or were never published).
+
+**Measured (one process, one request at a time):**
+
+| Step | Redis up | Redis stopped |
+|---|---|---|
+| Name lookup of the Redis host (`getaddrinfo`) | 0.01 s | 7.8 s, then "Name or service not known" |
+| One command on the rate-limit Redis (db 1) | 0.01 s | 7.7 to 11.9 s, `ConnectionError` |
+| One command on the OTP Redis (db 2) | below 0.01 s | 7.7 s, `ConnectionError` |
+| Celery publish (`send_task`) | 0.05 s | 3.9 to 8.0 s, `OperationalError` |
+| `POST /notifications/` | 0.04 s | 16 to 26 s, still `202` |
+| `POST /otp/send/` | 0.05 s | 15.5 s, `503` |
+
+**Cause:** the existing limits bound sockets, not name resolution. `REDIS_SOCKET_TIMEOUT_SECONDS` (2 s), the broker's `socket_timeout` and `socket_connect_timeout` (2 s) and `CELERY_TASK_PUBLISH_RETRY = False` never come into play, because the client fails before it has an address: Docker's DNS drops the name of a stopped container, and each lookup of the missing name takes about 4 s (two in a row in the plain `getaddrinfo` call above). A notification request makes several: the rate limiter (connect plus `REDIS_RETRY_ATTEMPTS` = 1 retry), then the fast-path publish, and more inside kombu. `OUTBOX_FAST_PATH_PAUSE_SECONDS` (5) does not help, because every request takes longer than the pause, and it covers only the publish, not the rate limiter or the OTP store. Nothing is lost: the request still answers `202` and the outbox keeps the email.
+
+**Limits of this finding:** it is the failure `docker stop` produces (the name disappears). A Redis that refuses connections, or a host that does not answer, should be bounded by the 2 s timeouts; neither was run. The 35 to 37 s of the scenario D runs fit: about 20 s per request, queued behind other requests on 6 threads.
+
+**Options, none started (rate limiter and OTP code are ask-first, rules.md §2.3):**
+1. A short per-process "Redis is down" pause for all three uses, like the fast path's: after a connection error skip Redis for a few seconds (rate limit: allow; OTP: `503` at once; publish: leave it to the relay). One slow request per process and pause, instead of every request.
+2. Bound the lookup itself (resolve with a time limit, or connect by a cached address).
+3. Lengthen `OUTBOX_FAST_PATH_PAUSE_SECONDS` only: covers the publish, not the other two.
+4. In scenario D, also inject the fault as a refused connection or a paused container, to record the bounded case.
+
+### 2026-12-15: Scenario D recorded; task 6.3 complete
+
+**Asked:** "Haan, chalao": the recorded scenario D runs, three per fault.
+
+**Ran:** nine Locust runs through a temporary driver in the session's scratch folder, 60% CPU cap, dedicated pools, 3,000 bulk + 30 OTP, 40 users, provider latency 100 ms, each followed by `measure.py --json`. On battery, no standby (keep-awake requested), host CPU 17 to 65% before the runs. Docker Desktop had to be started first.
+- `fd-transient-1` to `-3` (`up --transient-rate 0.2 --retry-backoff-max 30`): 0 failed requests; 9,089 of 9,090 `SENT`; 1,807 retried, 1,806 of them sent (99.94%); 1 dead letter (`RETRIES_EXHAUSTED`, six failed attempts in a row); 0 duplicates. OTP queue wait p95 1015, 768, 459 ms.
+- `fd-redis-1` to `-3` (`up --retry-backoff-max 30 --stale-queued 60`, `--fault redis --fault-after 20 --fault-for 30`): 2 failed requests (OTP, `503`); 9,088 of 9,088 accepted `SENT`; 0 unpublished events, 0 dead letters, 0 duplicates. Requests waited up to 35 to 37 s and the API's CPU was near 0% during the outage. 54, 30 and 15 emails were published later than 1 s, at most 32.8 s after they were accepted.
+- `fd-worker-1` to `-3` (`--fault worker --fault-after 20 --fault-for 10`): 0 failed requests; 9,090 of 9,090 `SENT`; 4 retried in one run; 0 dead letters, 0 duplicates. OTP queue wait p95 18, 36, 19 ms; bulk queue wait p95 14 to 17 s; slowest emails 107, 78 and 16 s.
+
+**Changed:** `documentation/benchmarks.md` (§4.7 scenario D, summary, targets, §7, §8); phases.md 6.3: scenario D, "Measure" and "Record" ticked, evidence under acceptance 3. Task 6.3 is complete.
+
+**Reading:** no accepted notification was lost or sent twice under any of the three faults. NFR-P5 stays open: the runs give accepted-to-published, not the relay's lag after Redis is back. New finding: during a Redis outage the API does not fail fast (requests hang for half a minute).
+
+**Left as it is:** development stack back (`bench_stack.py down`); `notifyx-postgres-1` stopped, about 240,000 notifications in its volume.
+
+**Open:** NFR-P5; the API's behaviour while Redis is down; NFR-P1 and P4 (the 14 statements per request, logging, more processes); the user's commits; the rest of Phase 6 (6.1 full compose, 6.2 health endpoints, 6.4 README and API docs, 6.5 CI, 6.6 deployment).
+
+### 2026-12-14: A and B with a backlog recorded; scenario D built and tried
+
+**Asked:** "Haan, chalao" (A and B again at 500 ms), "build scenario D when the runs finish", "check why fa500-2 was slow", "charger is in, let the runs go on", and whether to commit first (answered: yes, in two commits; the assistant runs no git).
+
+**Why `fa500-2` was slow:** Windows put the laptop into Modern Standby during the run (System event log, Kernel-Power 506/507: 17:12:16 to 17:28:20, 17:32:02 to 17:34:42); it was on battery (Balanced plan). `fa500-1`'s drain and the earlier `fc40-1` (16:37:30 to 16:40:16) were hit too. No container restarted. The app's keep-awake was requested for the session (`request_keep_awake`, no setting changed); the user plugged the charger in at about 17:45. No standby after 17:35.
+
+**Recorded (benchmarks.md §4.6, §5), 60% cap, 10,000 bulk + 100 OTP, provider latency 500 ms, backlog about 3,000 when an OTP was queued:**
+- A, dedicated pools (`fa500-3`, `-4`, `-5`): OTP queue wait median p50 19 ms, p95 131 ms (runs: 29, 131, 577 ms); bulk sent 14.4/s.
+- B, shared pool (`fb500-1` to `-3`): OTP queue wait median p50 1666 ms, p95 1869 ms (runs: 1837, 1869, 2160 ms); bulk sent 21.8/s.
+- All 60,600 notifications `SENT`, 0 retried, 0 dead letters, 0 duplicates, 0 failed requests.
+- Not counted: `fa500-1`, `fa500-2` (standby). Counted but disturbed (host 96 to 100%, other programs, no standby): `fa500-4`, `fa500-5`, `fb500-3`.
+- The reason given for the shared pool's 1.7 s (up to 48 prefetched bulk emails) is marked as likely in the file; it was not traced.
+
+**Scenario D built:**
+- `load_tests/locustfile.py`: `--scenario d`, 3,000 bulk + 30 OTP.
+- `load_tests/bench_stack.py`: `up --transient-rate`, `--retry-backoff-max`, `--stale-queued` (passed to the workers only when given); `locust --fault redis|worker --fault-after --fault-for` (a thread stops Redis, or kills `notifyx-worker-bulk-1`, and always starts it again). `down` drops those variables.
+- `load_tests/measure.py`: per kind `retried_sent`, `publish_delay` (created to queued, first attempts only) and `publish_delay_late` (over 1 s).
+- `load_tests/README.md`: scenario D section. phases.md 6.3: D annotated, not ticked.
+
+**Tried once each, small load (1,200 bulk + 12 OTP, 20 users, 100 ms; not benchmarks):**
+- 20% failing attempts (`dt-transient`): 0 failed requests; all 1,212 `SENT`; 247 retried, all of them sent; 0 dead letters, 0 duplicates.
+- Redis stopped 22 s (`dt-redis`): 0 failed requests, but the slowest took 23.9 s; all `SENT`; 2 retried; 66 notifications published later than 1 s (bulk p95 22.8 s); 0 unpublished events, 0 dead letters, 0 duplicates.
+- Bulk worker killed, back after 11 s (`dt-worker`): 0 failed requests; all `SENT`; 0 retried, 0 dead letters, 0 duplicates; bulk queue wait p95 15.4 s.
+
+**Left as it is:** development stack back; `notifyx-postgres-1` stopped (about 210,000 notifications in its volume); raw JSON in `load_tests/results/`; the drivers and raw outputs of the runs are in the session's scratch folder, not in the repo.
+
+**Open:** the recorded scenario D runs (3 per fault) and their section in benchmarks.md; NFR-P5 from them; the user commits (two commits proposed); `fa500-4`/`-5` could be repeated on a quiet machine.
+
+### 2026-12-14: Formal runs with the 60% cap; `documentation/benchmarks.md` written
+
+**Asked:** "Haan, cap ke saath" (the formal numbers are taken with the 60% CPU cap), then "write benchmarks.md when the runs finish".
+
+**Changed:**
+- `documentation/benchmarks.md` (new): setup, limits, commands, the 24 counted runs with medians, CPU and memory, the reading of A against B, the missed targets, what is not measured.
+- `load_tests/bench_stack.py`: `up --shared-pool` (stops both dedicated pools, starts `worker-shared`); `up` without it and `down` remove `worker-shared`; `BENCH_WORKER_SHARED_CPUS` = bulk + OTP share. `docker-compose.bench.yml`: `cpus` on `worker-shared`.
+- `127.0.0.1` instead of `localhost` for the benchmark database in `bench_stack.py`, `docker-compose.bench.yml` and `load_tests/README.md`: the port is published on IPv4 only, and with `localhost` the pure-Python psycopg on the host waited 130 s on IPv6 before connecting (measured: 0.1 s with `127.0.0.1`).
+- phases.md 6.3: scenarios 0, A, B, C ticked with notes; "Measure" and "Record" stay open (scenario D).
+
+**Ran:** 29 Locust runs through a temporary driver script in the session's scratch folder (not in the repo), each followed by `measure.py --json`. Counted: scenario 0 (`f0-4`, `f0-5`, `f0-6`), A (`fa-1` to `fa-3`), B (`fb-1` to `fb-3`), C at 10, 20, 30, 40, 50 users (`fc10-1` to `fc50-3`). Not counted: `f0-1` and `f0-2` (host at 96 to 100% from the assistant's own hung diagnostic commands) and `f0-3` (stopped, when the driver was restarted for the `localhost` fix). All numbers are in benchmarks.md. In short, medians: 0 failed requests of 91,151; every notification `SENT`, 0 retried, 0 dead letters, 0 duplicates; A 47.1 requests/s, OTP queue wait p95 42 ms; B 47.9 requests/s, OTP queue wait p95 40 ms; C from 9.9 requests/s (API p95 220 ms) to 48.7 (p95 1100 ms); scenario 0 OTP queue wait p95 245 ms.
+
+**Reading:** NFR-P2 and P3 met, NFR-P1 and P4 missed, NFR-P5 not measured. A and B do not differ because no bulk backlog formed at 100 ms provider latency (median 9 to 27 waiting): the isolation effect is not shown by these runs. The cap holds the containers, not the host (host total up to 100% at the samples).
+
+**Left as it is:** development stack back (`bench_stack.py down`); `notifyx-postgres-1` stopped, about 140,000 trial and benchmark notifications in its volume; raw JSON in `load_tests/results/` (git-ignored).
+
+**Open:** A and B with a backlog (500 ms latency); scenario D; whether the formal runs get production-like settings (`DEBUG` off, JSON or WARNING logs); the 14 statements per request.
+
+### 2026-12-14: Benchmark defaults (8 x 2, no keep-alive) and the 60% CPU launcher
+
+**Asked:** "Haan, bana do": make 8 processes and keep-alive off the benchmark stack's default. Then, during the work: "if the computer has 12 cores, use 60% of the cores and leave the rest for other tasks; code the load testing that way".
+
+**Changed:**
+- `docker-compose.bench.yml`: the `api` command there is gunicorn with `--workers=${BENCH_API_WORKERS:-8} --threads=${BENCH_API_THREADS:-2} --keep-alive=0`; `cpus` limits on api, worker-otp, worker-bulk and postgres from `BENCH_*_CPUS` (0, no limit, unless set). Development (`docker-compose.yml`, `config/gunicorn.py`) is unchanged: 4 x 4, keep-alive 5 s, no limits.
+- `load_tests/bench_stack.py` (new, standard library and the docker CLI only): `plan`, `up`, `locust -- <arguments>`, `down`. Budget = logical cores x 0.6 (`--share`), split api 42%, worker-bulk 25%, postgres 15%, worker-otp 8%, Locust 8%; gunicorn processes = whole CPUs of the API's limit (at least 2), 2 threads. On this machine: 7.2 CPUs; api 3.02 (3 x 2), worker-bulk 1.8, worker-otp 0.58, postgres 1.08, Locust 0.58. Redis, relay and beat are not limited (Redis is shared with development, a limit would recreate it on every switch).
+- `load_tests/README.md`: the launcher section; the Smart App Control note now points to it.
+- Images: `notifyx-locust:bench` built by the launcher; the assistant's `notifyx-locust:trial` removed.
+
+**Ran (single runs, noted, not claimed):**
+- Without limits, new defaults (`benchdef100`, 100 users): 5,756 requests, 0 failed, 93.9 requests/s, p50 110 ms, p95 950 ms, p99 1700 ms; api 344%, host CPU 93%. `measure.py`: all `SENT`, 0 retried, 0 dead letters, 0 duplicates, bulk sent 53.6/s.
+- `bench_stack.py up`: containers recreated with `NanoCpus` 3.02, 1.8, 0.58 and 1.08; api command `--workers=3 --threads=2 --keep-alive=0`; database `postgres`, provider `fake`.
+- With the 60% limits, 100 users: `cap60` 3,373 requests, 0 failed, 55.1 requests/s, p50 1200 ms, p95 3600 ms; `cap60b` 2,954 requests, 0 failed, 48.0 requests/s, p50 1700 ms, p95 3600 ms. `measure.py --run cap60b`: 3,022 notifications, all `SENT`, 0 dead letters, 0 duplicates; OTP queue wait p50 23 ms, p95 182 ms; bulk sent 43.8/s.
+- CPU during `cap60b` (two samples): api 149 and 289%, worker-bulk 137 and 167%, postgres 112 and 99%, Redis 11 and 23%, Locust 18 and 31%: about 4.2 and 6.2 CPUs in the containers, under the 7.2 budget. The host's total read 77 and 90%, because it already stood at 22 to 31% before the run and Docker's virtual machine has overhead of its own.
+- `bench_stack.py down`: containers back without limits, 4 x 4, host PostgreSQL, `.env` provider; `/api/schema/` 200. `ruff check .` and `ruff format --check .` clean.
+
+**Reading:** under the limit the API has about 3 CPUs and serves about 50 requests/s, so 100 users overload it (median above 1 s). Under the limit, run scenario C with fewer users (about 40) or accept the lower ceiling. The limit holds the containers, not the whole machine.
+
+**Open:** which numbers go into `benchmarks.md`, the limited ones or the unlimited ones (the user decides); whether `LOG_LEVEL=WARNING` is used for the formal runs; scenario D; the formal runs.
+
+### 2026-12-14: The limit under load, measured on a quiet machine (no code changed)
+
+**Asked:** "Haan, band hain": the other project's jobs were off; measure the load limit again.
+
+**Setup:** benchmark stack (`docker-compose.bench.yml`), fake provider 100 ms, 8 bulk and 4 OTP processes, laptop with 6 cores / 12 logical, host CPU 22% before. Throwaway scripts and one-off `docker compose run` containers, all removed. Single runs, noted, not claimed.
+
+**Locust, scenario c:**
+
+| Run | gunicorn | Users | Failed | Requests/s | p50 / p95 / p99 | API CPU |
+|---|---|---|---|---|---|---|
+| `quiet10` | 4 x 4 | 10 | 0 | 9.9 | 100 / 160 / 230 ms | |
+| `quiet100` | 4 x 4 | 100 | 0 | 83.2 | 810 / 1700 / 1900 ms | 400 to 415%, host 93 to 100% |
+| `quiet100w8` | 8 x 2 | 100 | 0 | 74.3 | 320 / 2200 / 3600 ms | 360%, host 80% |
+| `quiet100ka0` | 8 x 2, `--keep-alive 0` | 100 | 0 | 94.5 | 310 / 720 / 900 ms | 356%, host 82% |
+| `quiet10w8` | 8 x 2 | 10 | 0 | 6.1 (as printed) | 100 / 200 / 240 ms | |
+
+During `quiet100` every PostgreSQL client backend was idle or idle in transaction, waiting for the client (`ClientRead`): no lock or WAL waits.
+
+**Plain HTTP client inside the api container (back-to-back requests on kept-alive connections):**
+
+| Variant | 1 client | 16 clients |
+|---|---|---|
+| 4 x 4, workers running | 28 ms | 77 requests/s (4 clients: 84) |
+| 4 x 4, workers stopped | 20 ms | 123 requests/s |
+| 4 x 4, `DEBUG=False` | 40 ms | 80 requests/s |
+| 4 x 4, `DEBUG=False`, `LOG_LEVEL=WARNING` | 31 ms | 103 requests/s |
+| 8 x 2 | 28 ms | 127 requests/s |
+| 8 x 2, `DEBUG=False`, `LOG_LEVEL=WARNING` | 25 ms | 148 requests/s |
+
+**Findings:**
+1. **The API is CPU-bound, not database-bound.** On 4 processes it stops near 80 requests/s with the container at 400% CPU: about 40 to 48 ms of CPU per request under load (25 ms alone). More threads add nothing (4 clients already reach the ceiling); more processes do (127 with 8).
+2. **The workers share the same cores.** Stopping them raised the 4 x 4 ceiling from 77 to 123 requests/s.
+3. **Logging costs CPU.** INFO logs off (`LOG_LEVEL=WARNING`) gave 103 instead of 80 on 4 x 4. `DEBUG=False` alone changed nothing measurable.
+4. **Keep-alive connections spread unevenly.** With Locust's 100 kept-alive connections, 8 x 2 was no better than 4 x 4 and the API used only 360% of 800%; with `--keep-alive 0` the same run reached 94.5 requests/s (100 asked) and p95 fell from 2200 to 720 ms. Reading: a connection stays with the process that accepted it. Supported by that one run, not proven further.
+5. Likely, not tested: the 100 ms median at only 10 users comes from Locust's users starting together and then sending in the same instant each second.
+
+**Not changed:** `config/gunicorn.py` and the compose defaults (4 x 4, keep-alive 5 s). Proposed for the formal runs, each for the user to decide: `API_WORKERS=8`, `API_THREADS=2`; keep-alive 0 on gunicorn, or a reverse proxy in front as in production; `LOG_LEVEL=WARNING` or JSON logs; fewer round trips and less work in the fast path as a later optimisation.
+
+**Left as it is:** app containers back on the host's PostgreSQL, `.env` provider, default rate limits and 4 x 4; `notifyx-postgres-1` stopped (data kept, about 45,000 trial notifications).
+
+### 2026-12-14: Benchmarks moved to the compose PostgreSQL (`docker-compose.bench.yml`); trials
+
+**Asked:** "Haan, le jao": run PostgreSQL as the compose `postgres` container for the benchmarks.
+
+**Changed:**
+- `docker-compose.bench.yml` (new): an override. The app containers get `POSTGRES_HOST=postgres`, port 5432 and wait for a healthy `postgres`; the service is published on `127.0.0.1:5433` instead of 5432 (`!override`), so the native PostgreSQL keeps running. Selected with `COMPOSE_FILE="docker-compose.yml;docker-compose.bench.yml"`. Without it nothing changes: development stays on the host's PostgreSQL.
+- `docker-compose.yml`: one-off service `migrate` (profile `migrate`, `docker compose run --rm migrate`), as task 6.1 plans.
+- `load_tests/README.md` (benchmark database, `-r` with `--tier 0`), phases.md 6.1 annotation.
+
+**Ran (real results; single runs on a noisy laptop, noted, not claimed):**
+- `docker compose up -d postgres` and `run --rm migrate` on the existing volume `notifyx_postgres_data`: the three missing migrations applied. `setup_load_test.py` against it (host shell with `POSTGRES_HOST=localhost`, `POSTGRES_PORT=5433`): client and key created. `load_tests/.api_key` now holds the benchmark database's key; the development client `load-test` got no new key.
+- Round trip from the api container: `SELECT 1` 0.26 ms (3.12 ms to the host).
+- One request alone, in-process (Django test client, median of 40): **36.7 ms wall, 16 ms in SQL, 25 ms CPU**; on the host's PostgreSQL it was 112 ms and 60 ms. Still 14 statements.
+- Locust, scenario c, fake provider 100 ms, through HTTP:
+
+| Run | gunicorn | Users | Requests | Failed | Requests/s | p50 / p95 / p99 |
+|---|---|---|---|---|---|---|
+| `benchc10b` | 4 x 4 | 10 | 352 | 0 | 9.8 | 210 / 400 / 430 ms |
+| `benchc100c` | 4 x 4 | 100 | 4,537 | 0 | 75.3 | 890 / 1900 / 2600 ms |
+| `benchc10w8` | 8 x 2 | 10 | 357 | 0 | 9.9 | 110 / 260 / 330 ms |
+| `benchc100w8` | 8 x 2 | 100 | 4,745 | 0 | 78.6 | 730 / 2000 / 3200 ms |
+
+- `measure.py --run benchc100w8`: 4,806 notifications, all `SENT`, 0 retried, 0 dead letters, 0 duplicates. OTP queue wait p50 25 ms, p95 51 ms; bulk queue wait p50 16.4 s; bulk sent 53.6/s; backlog median 831 when an OTP was queued.
+- CPU during the 100-user runs (`docker stats`, one sample): api about 305 to 317% with 4 and with 8 processes, worker-bulk 150%, postgres 92 to 97%, Locust 26 to 28%. Another project's containers (autoclip jobs, not started or stopped by the assistant) used 130 to 410% during the runs.
+- Invalid and not counted: `benchc10`, `benchc100`, `benchc100b` were started without `-r`, so Locust added one user per second (30 requests/s). The assistant's mistake.
+- `ruff check .`, `ruff format --check .`, `docker compose config -q` for both file sets: clean.
+
+**Reading:** the database move did what the profile predicted for a single request (3 times faster). It did not raise the throughput under 100 users or the HTTP latency at 10 users, and doubling the gunicorn processes changed nothing. So under load the limit is somewhere else and is **not yet found**: candidates are the whole machine's CPU (12 logical cores shared by the API, 12 Celery processes, PostgreSQL, Locust, Windows and the other project's jobs) and PostgreSQL near one full core. The earlier estimate "45 to 50 ms less per request" holds only for a request alone.
+
+**Left as it is:** app containers back on the host's PostgreSQL, `.env` provider and default rate limits; `notifyx-postgres-1` stopped (data kept); about 15,000 trial notifications in the benchmark database.
+
+**Open:** find the limit under load on a quiet machine (no other project's jobs), then decide on fewer round trips in the fast path; scenario D, formal runs, `documentation/benchmarks.md`.
+
+### 2026-12-14: Where the API's 130 ms per request go (investigation, no code changed)
+
+**Asked:** "Haan, dhoondo": find why one `POST /notifications/` takes about 130 ms without load.
+
+**How:** throwaway scripts piped into `manage.py shell` in the `api` container (Django test client, the `load-test` key passed as an environment variable, never printed; cProfile; `connection.queries`). Scripts deleted afterwards. About 130 more notifications of client `load-test` were created; the workers (on the `.env` provider) sent them to Mailpit.
+
+**Measured (single runs, noted, not claimed):**
+- One request in the container: 111.7 ms wall, **14 SQL statements, 60 ms in SQL**. Profile of 30 requests: 138 ms each, `psycopg ... wait` 1.9 s of 4.2 s, 480 waits (16 per request).
+- The 14 statements: API key lookup; `last_used_at` UPDATE; template SELECT; `BEGIN`, notification INSERT, outbox INSERT, `COMMIT`; then the outbox fast path after the commit (`outbox.dispatch`, 52 ms per request): `BEGIN`, event SELECT, reservation UPDATE, `COMMIT`, notification to `QUEUED`, event `published_at`; a last notification status SELECT.
+- One round trip, median of 100: container to the host's PostgreSQL (`host.docker.internal`) `SELECT 1` **3.12 ms**, autocommit UPDATE 3.8 to 4.8 ms; natively on the host `SELECT 1` **0.68 ms**, UPDATE 2.19 ms; container to a throwaway `postgres:17` container on the compose network `SELECT 1` **0.22 ms**, UPDATE 0.94 ms (probe container removed). Container to the compose Redis: ping 0.73 ms.
+- `synchronous_commit` off changed a write by under 1 ms: the WAL flush is not the main cost. Host PostgreSQL: 18.4, `fsync` on, `max_connections` 100. The container uses psycopg's binary implementation, the host the pure-Python one (Smart App Control).
+
+**Cause:** about half of a request is waiting for PostgreSQL, and that is the number of round trips (14 statements) times a slow hop: Docker Desktop's path from a container to a service on the Windows host costs about 3 ms per round trip, against 0.2 ms inside the Docker network. The rest, about 50 ms, is Python (DRF, ORM, development settings with `DEBUG`) and the Redis publish.
+
+**Correction:** the 0.85 ms "PostgreSQL round trip from the container" noted in the trial entry below was not reproduced; two later measurements gave 3.1 ms. The trial's reading "not the network" was wrong.
+
+**Options, none started (each needs the user's go-ahead):**
+1. Run PostgreSQL as the compose `postgres` service for the benchmarks (already planned in task 6.1). Estimated from the numbers above, not measured: roughly 45 to 50 ms less per request. The compose database has its own data and its port clashes with the native service on 5432.
+2. Fewer round trips in the fast path (for example the event SELECT plus UPDATE as one `UPDATE ... RETURNING`). Changes `outbox.py`, core architecture: ask first.
+3. Benchmark with `DEBUG=False`.
+4. More gunicorn threads: raises throughput, not the per-request time; mind `max_connections`.
+
+### 2026-12-14: Scenario C trial on the gunicorn API (noted, not claimed)
+
+**Asked:** "Haan, trial chalao": a small scenario C trial on the new `api` container.
+
+**Found first:**
+- Locust was not installed in this machine's `.venv`; `pip install -r requirements/development.txt` installed the existing pins.
+- Smart App Control blocks gevent's DLL here ("An Application Control policy has blocked this file"), so Locust can't run natively. The control was left alone. Locust ran in a throwaway image `notifyx-locust:trial` (`notifyx-app:dev` plus `development.txt`), in the api container's network namespace (`--network container:notifyx-api-1`), so the locustfile's local-host check still holds with `--host http://localhost:8000`.
+
+**Setup:** workers, relay and beat recreated on the new image with the fake provider at 100 ms; api with `THROTTLE_RATE_NOTIFICATIONS` and `THROTTLE_RATE_OTP_SEND` at 6000000/min; 4 gunicorn workers x 4 threads; 8 bulk and 4 OTP processes; host PostgreSQL; a 12-core laptop that also ran Locust and other containers. `setup_load_test.py` created the client `load-test` and wrote `load_tests/.api_key`.
+
+**Runs (one each, trial only):**
+
+| Run | Users | Requests | Failed | Requests/s | API p50 / p95 / p99 |
+|---|---|---|---|---|---|
+| `trialc100` | 100 for about 60 s | 5,037 | 0 | 82.1 | 1100 / 1500 / 1800 ms |
+| `trialc10` | 10 for about 35 s | 354 | 0 | 9.8 | 130 / 180 / 200 ms |
+
+`measure.py --run trialc100`: 5,116 notifications, all `SENT`, 0 retried, 0 dead letters, 0 duplicates, 0 unpublished outbox events. OTP (50): queue wait p50 28 ms, p95 75 ms, p99 503 ms; delivery p50 223 ms, p95 354 ms. Bulk (5,066): queue wait p50 21.1 s, p95 33.9 s; accepted 82.5/s, sent 52.5/s. Bulk backlog when an OTP was queued: median 1,099, max 2,160. The database has 78 more notifications than Locust counted (plus the probe): requests still in flight when Locust stopped were accepted by the API.
+
+**Reading:**
+- gunicorn held 100 users with no failed request; `runserver` failed 67% at 500 users and was above 1 s around 30 to 40 requests/s.
+- The API is saturated near 82 requests/s with 16 threads: the users asked for 100/s and the median was 1.1 s. Without load a request still takes about 130 ms. Not the network: one PostgreSQL round trip from the container took 0.85 ms and one Redis round trip 0.28 ms. Where the 130 ms goes is not yet known; find it before the formal scenario C runs.
+- `measure.py` was not run for `trialc10`.
+
+**Changed:** `load_tests/README.md` (how to run Locust in a container under Smart App Control). No code changed.
+
+**Left as it is:** all five app containers are back on the `.env` provider and the default rate limits (recreated without the variables); the `api` container runs on port 8001; image `notifyx-locust:trial` is kept for the next runs; about 5,470 trial notifications of client `load-test` are in the development database.
+
+**Open:** the 130 ms per request; whether Locust in Docker becomes a compose service; scenario D, the formal runs and `documentation/benchmarks.md`.
+
+### 2026-12-14: gunicorn image built (task 6.1, first checkbox); `api` compose service
+
+**Asked:** what is left in Phase 6.3 (answered from the docs and `load_tests/`); then "create the gunicorn Docker image on this system", the blocker for the tiers and scenario C.
+
+**Changed:**
+- `requirements/production.txt`: `gunicorn==27.0.1` (the user asked for the gunicorn image; its only dependency, `packaging`, was already pinned).
+- `Dockerfile`: two stages (packages into `/opt/venv` in the first, copied into the second), non-root, default command gunicorn. One image, `notifyx-app:dev`, for the API and the workers.
+- `config/gunicorn.py` (new): gthread, 4 workers x 4 threads by default, `child_exit` hook for prometheus_client's multiprocess mode.
+- `docker-compose.yml`: service `api` (gunicorn, `API_WORKERS`, `API_THREADS`, host port `127.0.0.1:${API_PORT:-8001}`, host PostgreSQL, no migrations, `METRICS_PORT` 0, `THROTTLE_RATE_NOTIFICATIONS` and `THROTTLE_RATE_OTP_SEND` overridable from the shell); the worker environment got the anchor `worker-environment`.
+- `.env.example`: `API_WORKERS`, `API_THREADS`, `API_PORT`.
+- Docs: phases.md 6.1 (first checkbox ticked, second annotated), architecture.md §12.1 tree (Dockerfile line, `config/gunicorn.py`), `load_tests/README.md` (how to run the API in Docker for the tiers).
+
+**Ran (real results):**
+- `docker compose build api`: built `notifyx-app:dev`, 405 MB, Python 3.14.11, gunicorn 27.0.1, user `notifyx`.
+- `docker compose up -d api`: `notifyx-api-1` up on 127.0.0.1:8001, 4 gthread workers booted, about 326 MiB.
+- `curl`: `/api/schema/` 200, `/metrics` 200 (100 `notifyx_` lines), `/api/v1/notifications/` without a key 401 with the JSON envelope, with a wrong key 401, unknown path 404.
+- In the container: 8 API clients read from the host's PostgreSQL; `migrate --check` exit 0.
+- `ruff check .` and `ruff format --check .`: clean. `docker compose config -q`: exit 0.
+- No test files were created. No load was sent.
+
+**Open:**
+- The `api` container is left running on port 8001; `runserver 8001` can't start while it runs (`docker compose stop api`).
+- The four background containers still run the image they were created from; `docker compose up -d worker-otp worker-bulk outbox-relay beat` recreates them on the new one (same code, same packages plus gunicorn).
+- Development settings on gunicorn serve no static files, so the admin has no CSS there. No healthcheck yet (task 6.2). The rest of 6.1's compose task (postgres in the stack, `migrate` service, profiles) is open.
+- 6.3 as before: scenario D, the formal runs, `documentation/benchmarks.md`.
 
 ### 2026-12-11: Phase 5 marked done; API key and Grafana Q&A
 

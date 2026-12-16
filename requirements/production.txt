@@ -1,3 +1,7 @@
 # Server install: pip install -r requirements/production.txt
-# Server-only packages go here (gunicorn arrives in Phase 6).
+# Server-only packages go here.
 -r base.txt
+
+# WSGI server of the api container (Phase 6 task 6.1, Dockerfile, config/gunicorn.py).
+# Its only dependency, packaging, is pinned in base.txt.
+gunicorn==27.0.1

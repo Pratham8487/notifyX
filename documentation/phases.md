@@ -359,24 +359,24 @@ Observability: lifecycle tracking, webhook security, structured logs and metrics
 ### Tasks
 
 **6.1 Docker**
-- [ ] Multi-stage `Dockerfile` on `python:3.14-slim`, non-root user, gunicorn.
-- [ ] Full `docker-compose.yml`: api, worker-otp, worker-bulk, outbox-relay, beat, postgres, redis, prometheus, grafana, celery-exporter; `mailpit` and `flower` in a `dev` profile; healthchecks; migrations run as a one-off `migrate` service, not on every container start.
+- [x] Multi-stage `Dockerfile` on `python:3.14-slim`, non-root user, gunicorn. Built 2026-12-14 as `notifyx-app:dev` (405 MB, gunicorn 27.0.1, `config/gunicorn.py`); the same image runs the workers.
+- [ ] Full `docker-compose.yml` (the `api` service exists since 2026-12-14, on the host's PostgreSQL, host port `API_PORT` 8001; so do the one-off `migrate` service and `docker-compose.bench.yml`, which puts the app on the compose `postgres` for benchmarks; the rest is open): api, worker-otp, worker-bulk, outbox-relay, beat, postgres, redis, prometheus, grafana, celery-exporter; `mailpit` and `flower` in a `dev` profile; healthchecks; migrations run as a one-off `migrate` service, not on every container start.
 
 **6.2 Health endpoints**
 - [ ] Health endpoints `/health/live/` and `/health/ready/` (DB + Redis).
 
 **6.3 Load testing** — `load_tests/locustfile.py` + `load_tests/README.md`
-- [ ] Scenario 0 (**baseline**): 100 OTP requests with no bulk traffic, dedicated pools.
-- [ ] Scenario A (**isolation**): 10,000 bulk + 100 OTP with dedicated worker pools; `FakeProvider` latency 100 ms.
-- [ ] Scenario B (**control**): same load with a single shared worker pool, to show the isolation effect.
-- [ ] Scenario C: API latency (p50/p95/p99) at increasing request rates.
-- [ ] Scenario D: fault runs (Redis stop, worker kill, 20% transient failures).
-- [ ] Measure: API p50/p95/p99, OTP queue wait, OTP delivery latency, bulk throughput, failed and retried jobs, duplicate count, CPU and memory (`docker stats`).
-- [ ] Record in `documentation/benchmarks.md`: hardware, config, commands, raw numbers (median of ≥ 3 runs per scenario), and analysis of any missed target.
+- [x] Scenario 0 (**baseline**): 100 OTP requests with no bulk traffic, dedicated pools. Recorded 2026-12-14.
+- [x] Scenario A (**isolation**): 10,000 bulk + 100 OTP with dedicated worker pools; `FakeProvider` latency 100 ms. Recorded 2026-12-14. No bulk backlog formed at 100 ms, so a repeat with a backlog is still to do (benchmarks.md §5).
+- [x] Scenario B (**control**): same load with a single shared worker pool, to show the isolation effect. Recorded 2026-12-14; it showed no difference to A, for the same reason.
+- [x] Scenario C: API latency (p50/p95/p99) at increasing request rates. Recorded 2026-12-14 at 10 to 50 requests/s (the capped stack's ceiling), not at the tiers of 500 to 10,000 users.
+- [x] Scenario D: fault runs (Redis stop, worker kill, 20% transient failures). Recorded 2026-12-15, three runs per fault (`--scenario d`, `bench_stack.py --fault`, `--transient-rate`).
+- [x] Measure: API p50/p95/p99, OTP queue wait, OTP delivery latency, bulk throughput, failed and retried jobs, duplicate count, CPU and memory (`docker stats`). Locust and `load_tests/measure.py`; CPU and memory as one sample per run.
+- [x] Record in `documentation/benchmarks.md`: hardware, config, commands, raw numbers (median of ≥ 3 runs per scenario), and analysis of any missed target. Done 2026-12-15 for scenarios 0, A, B, C and D, with a 60% CPU cap (user decision 2026-12-14).
 
 **6.4 API documentation**
 - [ ] Polish drf-spectacular output: descriptions, examples, auth scheme, error envelope.
-- [ ] `README.md`: overview, architecture diagram, quick start, API usage, design decisions, **measured** results.
+- [ ] `README.md`: overview, architecture diagram, quick start, API usage, design decisions, **measured** results. Written 2026-12-15 (README first, user decision); all links and anchors checked; the quick start was not yet run end to end on a clean machine; waiting for the user's review before the tick.
 
 **6.5 CI/CD** — `.github/workflows/ci.yml`
 - [ ] On every push and pull request:
@@ -397,6 +397,7 @@ Observability: lifecycle tracking, webhook security, structured logs and metrics
 1. `docker compose up` on a clean machine brings the full stack to healthy.
 2. CI is green on a PR and fails if lint fails, a migration is missing or the Docker build fails.
 3. `documentation/benchmarks.md` contains scenarios 0 and A–D with real numbers. Targets met **or** misses explained.
+   *Evidence:* ✅ 2026-12-15: [benchmarks.md](benchmarks.md) has 39 counted runs. NFR-P2 and NFR-P3 met; NFR-P1 and NFR-P4 missed and explained (§6); NFR-P5 not measured directly and listed as open (§4.7, §7).
 4. The deployed instance sends a real email through SES and records `DELIVERED`.
 5. The README's resume-style claims each link to a phase acceptance check or a benchmark entry.
 

@@ -25,10 +25,11 @@ from functools import cache
 from uuid import UUID
 
 import redis
+from django.conf import settings
 from redis.commands.core import Script
 
 from apps.core.exceptions import RateLimited, ServiceUnavailable
-from apps.core.redis import otp_redis
+from apps.core.redis import guard, otp_redis
 
 CHALLENGE_PREFIX = "otp:ch:"
 DELIVERY_PREFIX = "otp:dl:"
@@ -197,7 +198,10 @@ def _registered(client: redis.Redis, source: str) -> Script:
 
 @contextmanager
 def _errors_as_unavailable() -> Iterator[None]:
+    """Every Redis call of this module runs in here. While Redis is known to be down
+    (apps/core/redis.py guard) the answer is ServiceUnavailable at once, without a call."""
     try:
-        yield
+        with guard(settings.REDIS_OTP_URL):
+            yield
     except redis.RedisError as exc:
         raise ServiceUnavailable("The OTP service is temporarily unavailable.") from exc

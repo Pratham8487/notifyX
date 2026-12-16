@@ -13,13 +13,15 @@ Scenarios (--scenario):
     a   isolation: 10,000 bulk + 100 OTP requests, OTPs spread evenly through the bulk
     b   control: the same load as `a`; run it against the single shared worker pool
     c   API latency: bulk and OTP requests (100:1) for --hold-seconds after the ramp
+    d   fault run: 3,000 bulk + 30 OTP requests while one fault is injected from outside
+        (load_tests/bench_stack.py: failing sends, Redis stopped, the bulk worker killed)
 
 Tiers (--tier): how many users send at once. Users ramp from the first number to the second
 over --ramp-seconds, then stay there. Each user sends one request per second.
     1: 0-500      2: 500-1000     3: 1000-2000    4: 2000-3000
     5: 3000-5000  6: 5000-7500    7: 7500-10000   0: plain -u / -r, no ramp
 
-Scenarios 0, a and b stop when every request of their budget was sent; c stops on time.
+Scenarios 0, a, b and d stop when every request of their budget was sent; c stops on time.
 
 Rules: local stack only, workers on the fake provider (this file checks both before it
 sends any load), and start the API with rate limits above the load, or it answers 429.
@@ -60,6 +62,9 @@ SCENARIOS = {
     "a": {"bulk": 10_000, "otp": 100},
     "b": {"bulk": 10_000, "otp": 100},
     "c": None,
+    # Failed requests are expected while Redis is down: an OTP can't be created without its
+    # store. Standard emails are still accepted (the outbox keeps them).
+    "d": {"bulk": 3000, "otp": 30},
 }
 # Scenario c: one OTP request for this many bulk requests.
 BULK_PER_OTP = 100

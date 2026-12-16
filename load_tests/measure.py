@@ -43,6 +43,8 @@ from apps.notifications.models import DeadLetter, Notification, OutboxEvent  # n
 from apps.providers.fake import SENDS_KEY  # noqa: E402
 
 FINAL = (Status.SENT, Status.FAILED, Status.CANCELLED)
+# A publish slower than this did not go through the fast path.
+LATE_MS = 1000
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 FIELDS = (
     "id",
@@ -106,6 +108,12 @@ def millis(start, end) -> float:
 
 def measure_kind(rows: list[dict]) -> dict:
     sent = [row for row in rows if row["sent_at"]]
+    # First attempts only: a retry queues the notification again and moves queued_at.
+    publish_delays = [
+        millis(row["created_at"], row["queued_at"])
+        for row in rows
+        if row["queued_at"] and row["attempt_count"] <= 1
+    ]
     result = {
         "total": len(rows),
         "statuses": dict(Counter(row["status"] for row in rows)),
@@ -118,6 +126,14 @@ def measure_kind(rows: list[dict]) -> dict:
             ]
         ),
         "delivery": spread([millis(row["created_at"], row["sent_at"]) for row in sent]),
+        # Scenario D. Publish delay: accepted until its task reached the broker. The fast
+        # path takes milliseconds; anything late was published by the outbox relay or the
+        # recovery task.
+        "retried_sent": sum(
+            1 for row in rows if row["attempt_count"] > 1 and row["status"] == Status.SENT
+        ),
+        "publish_delay": spread(publish_delays),
+        "publish_delay_late": spread([value for value in publish_delays if value > LATE_MS]),
         "sent_per_second": None,
         "accepted_per_second": None,
     }
@@ -180,7 +196,10 @@ def show_kind(title: str, result: dict) -> None:
     show_spread("Delivery (202 -> sent)", result["delivery"])
     print(f"  {'Accepted by the API':<22} {result['accepted_per_second'] or 'n/a'} per second")
     print(f"  {'Sent by the workers':<22} {result['sent_per_second'] or 'n/a'} per second")
-    print(f"  {'Retried':<22} {result['retried']}")
+    print(f"  {'Retried':<22} {result['retried']}  (of them sent: {result['retried_sent']})")
+    show_spread("Publish delay", result["publish_delay"])
+    if result["publish_delay_late"]:
+        show_spread(f"  later than {LATE_MS} ms", result["publish_delay_late"])
 
 
 def main() -> int:

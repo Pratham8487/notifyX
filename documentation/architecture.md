@@ -594,7 +594,7 @@ notifyX/                                   # repository root
 ├── .env.example                           # every setting, no real secrets
 ├── .gitignore
 ├── .pre-commit-config.yaml
-├── Dockerfile                             # non-root; development worker image since Phase 2, multi-stage with gunicorn in Phase 6
+├── Dockerfile                             # multi-stage, non-root; one image for the API (gunicorn) and the workers
 ├── .dockerignore                          # keeps .env, .venv, .git, docs and tests out of the image
 ├── docker-compose.yml                     # full local stack
 ├── requirements/
@@ -604,6 +604,7 @@ notifyX/                                   # repository root
 ├── config/                                # Django project package
 │   ├── __init__.py                        # exposes celery_app
 │   ├── celery.py                          # Celery app, autodiscovery
+│   ├── gunicorn.py                        # gunicorn configuration of the api container (Phase 6)
 │   ├── urls.py                            # /api/v1/, /health/, /metrics, /admin/
 │   ├── wsgi.py
 │   ├── asgi.py
@@ -724,6 +725,7 @@ All settings are read in `config/settings/*` via python-decouple, never elsewher
 | `REDIS_CACHE_URL` | `redis://localhost:6379/1` | Throttling cache |
 | `REDIS_OTP_URL` | `redis://localhost:6379/2` | OTP store |
 | `REDIS_RETRY_ATTEMPTS` | `1` | Retries after a failed Redis connection (`apps/core/redis.py`); timeouts are never retried. Kept low so a request fails fast with `503` (Phase 3) |
+| `REDIS_DOWN_PAUSE_SECONDS` | `5` | After a failed connection or timeout a process does not try that Redis server for this long; a background thread pings it once per pause and ends the pause when it answers (`apps/core/redis.py`): rate limiter allows, OTP endpoints answer `503` at once, the outbox fast path leaves new emails to the relay. `0` = off (Phase 6) |
 | `THROTTLE_RATE_NOTIFICATIONS`, `THROTTLE_RATE_TEMPLATES`, `THROTTLE_RATE_OTP_SEND`, `THROTTLE_RATE_OTP_VERIFY`, `THROTTLE_RATE_ANALYTICS` | `6000/min`, `300/min`, `600/min`, `1200/min`, `120/min` | Per-client API rate limits by endpoint group, `<count>/<s\|min\|hour\|day>` (Phase 3; analytics Phase 5) |
 | `EMAIL_PROVIDER` | `smtp` | `console` \| `smtp` \| `fake`; `ses` is deferred (phases.md task 4.5, user decision 2026-12-10) and raises `ImproperlyConfigured`; production accepts only `smtp` or `ses` |
 | `DEFAULT_FROM_EMAIL` | `no-reply@notifyx.local` | Fallback sender |
